@@ -1988,7 +1988,7 @@ export type WorkflowApiResult<T> =
   | WorkflowApiError;
 
 export interface WorkflowDefinitionListOptions {
-  /** `template`, `graph` or omitted for both. */
+  /** `graph` (the default) or `template`. The API returns only the older template list when `kind` is missing, so the SDK sends `graph` unless you pass another value. */
   kind?: "template" | "graph";
   scope?: "valyu" | "org" | "all";
   q?: string;

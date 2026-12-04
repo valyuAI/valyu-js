@@ -30,6 +30,15 @@ describe("workflows.definitions", () => {
     expect(get.mock.calls[0][0]).toBe(`${BASE}/workflows?kind=graph&q=deal`);
   });
 
+  it("sends kind=graph by default and lets the caller override it", async () => {
+    const a = makeClient({ workflows: [] });
+    await a.valyu.workflows.definitions.list();
+    expect(a.get.mock.calls[0][0]).toBe(`${BASE}/workflows?kind=graph`);
+    const b = makeClient({ workflows: [] });
+    await b.valyu.workflows.definitions.list({ kind: "template", limit: 5 });
+    expect(b.get.mock.calls[0][0]).toBe(`${BASE}/workflows?kind=template&limit=5`);
+  });
+
   it("reads one version of a shared definition", async () => {
     const { valyu, get } = makeClient({});
     await valyu.workflows.definitions.get("demo", { version: 2, ownerOrg: "org-a" });

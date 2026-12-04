@@ -926,7 +926,7 @@ export class Valyu {
       update: this._workflowsUpdate.bind(this),
       delete: this._workflowsDelete.bind(this),
       definitions: {
-        list: (o = {}) => this._wf("GET", "/workflows", { query: { kind: o.kind, scope: o.scope, q: o.q, limit: o.limit, cursor: o.cursor } }),
+        list: (o = {}) => this._wf("GET", "/workflows", { query: { kind: o.kind ?? "graph", scope: o.scope, q: o.q, limit: o.limit, cursor: o.cursor } }),
         get: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}`, { query: { version: o.version, owner_org: o.ownerOrg } }),
         versions: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg } }),
         validate: (definition) => this._wf("POST", "/workflows/validate", { body: { definition } }),
