@@ -1,3 +1,21 @@
+import type {
+  WorkflowApiResult,
+  WorkflowCheckpointApproveOptions,
+  WorkflowDefinition,
+  WorkflowDefinitionGetOptions,
+  WorkflowDefinitionListOptions,
+  WorkflowDefinitionSaveOptions,
+  WorkflowEstimate,
+  WorkflowForkOptions,
+  WorkflowIssue,
+  WorkflowRun,
+  WorkflowRunListOptions,
+  WorkflowRunOptions,
+  WorkflowRunSummary,
+  WorkflowRetryOptions,
+  WorkflowShareOptions,
+  WorkflowUploadSignOptions,
+} from "./types";
 import { createHmac, timingSafeEqual } from "crypto";
 import http from "http";
 import https from "https";
@@ -73,7 +91,7 @@ import {
   ResponseWarning,
 } from "./types";
 
-const SDK_VERSION = "2.12.2";
+const SDK_VERSION = "2.12.3";
 
 const ANSWER_DEPRECATION_MESSAGE =
   "Valyu.answer() is deprecated and stops working on 2026-12-17. Use DeepResearch with mode: 'instant' (valyu.deepresearch.create({ query, mode: 'instant' })) or search(). Migration guide: https://docs.valyu.ai/api-reference/endpoint/answer#migrate-from-answer";
@@ -755,19 +773,61 @@ export class Valyu {
 
   // Workflows API namespace
   public workflows: {
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.list()`. */
     list: (options?: WorkflowsListOptions) => Promise<WorkflowsListResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.get()`. */
     get: (slug: string, version?: number) => Promise<WorkflowResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.versions()`. */
     versions: (slug: string) => Promise<WorkflowVersionsResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.runs.estimate()`. */
     preview: (
       slug: string,
       options?: WorkflowPreviewOptions
     ) => Promise<WorkflowPreviewResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.save()`. */
     create: (options: WorkflowCreateOptions) => Promise<WorkflowResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.save()`. */
     update: (
       slug: string,
       options: WorkflowUpdateOptions
     ) => Promise<WorkflowResponse>;
+    /** @deprecated Task templates are deprecated. Use `workflows.definitions.delete()`. */
     delete: (slug: string) => Promise<WorkflowDeleteResponse>;
+    /** Graph workflow definitions. */
+    definitions: {
+      list: (options?: WorkflowDefinitionListOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      get: (name: string, options?: WorkflowDefinitionGetOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      versions: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ versions: any[] }>>;
+      validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null }>>;
+      save: (definition: WorkflowDefinition, options?: WorkflowDefinitionSaveOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      fork: (options: WorkflowForkOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      share: (name: string, options: WorkflowShareOptions) => Promise<WorkflowApiResult<{ name: string; shared_with: string[]; forkable: boolean }>>;
+      delete: (name: string) => Promise<WorkflowApiResult<{ name: string; deleted: boolean; deleted_at: string; versions: number }>>;
+      programs: () => Promise<WorkflowApiResult<{ programs: any[] }>>;
+    };
+    /** Runs of graph workflows. */
+    runs: {
+      /** Start a run. This reserves spend. */
+      start: (options: WorkflowRunOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      /** Price range for a run. It creates nothing and accepts partial inputs. */
+      estimate: (options: Omit<WorkflowRunOptions, "idempotencyKey" | "webhookUrl">) => Promise<WorkflowApiResult<{ estimate: WorkflowEstimate; consents_needed: string[]; [key: string]: any }>>;
+      get: (runId: string) => Promise<WorkflowApiResult<WorkflowRun>>;
+      list: (options?: WorkflowRunListOptions) => Promise<WorkflowApiResult<{ runs: WorkflowRunSummary[]; next_cursor: string | null }>>;
+      cancel: (runId: string) => Promise<WorkflowApiResult<WorkflowRun>>;
+      /** Retry failed steps or items. This reserves spend. */
+      retry: (runId: string, options?: WorkflowRetryOptions) => Promise<WorkflowApiResult<WorkflowRun>>;
+      stepData: (runId: string, stepId: string, options?: { item?: string }) => Promise<WorkflowApiResult<{ data: any }>>;
+      stepReport: (runId: string, stepId: string, options?: { item?: string; version?: number }) => Promise<WorkflowApiResult<Record<string, any>>>;
+      stepItems: (runId: string, stepId: string, options?: { limit?: number; cursor?: string }) => Promise<WorkflowApiResult<{ items: any[]; total: number; next_cursor: string | null }>>;
+      getCheckpoint: (runId: string, checkpointId: string) => Promise<WorkflowApiResult<Record<string, any>>>;
+      approveCheckpoint: (runId: string, checkpointId: string, options: WorkflowCheckpointApproveOptions) => Promise<WorkflowApiResult<WorkflowRun & { versions: any; warnings: any[] }>>;
+      /** Download the file that an output step built. */
+      downloadOutput: (runId: string, stepId: string) => Promise<WorkflowApiResult<{ data: Buffer; contentType: string | null; filename: string | null }>>;
+    };
+    uploads: {
+      /** Sign an upload URL for a large file input. */
+      sign: (options: WorkflowUploadSignOptions) => Promise<WorkflowApiResult<{ upload_id: string; url: string; method: string; headers: Record<string, string>; expires_at: string }>>;
+    };
   };
 
   /**
@@ -865,6 +925,35 @@ export class Valyu {
       create: this._workflowsCreate.bind(this),
       update: this._workflowsUpdate.bind(this),
       delete: this._workflowsDelete.bind(this),
+      definitions: {
+        list: (o = {}) => this._wf("GET", "/workflows", { query: { kind: o.kind, scope: o.scope, q: o.q, limit: o.limit, cursor: o.cursor } }),
+        get: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}`, { query: { version: o.version, owner_org: o.ownerOrg } }),
+        versions: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg } }),
+        validate: (definition) => this._wf("POST", "/workflows/validate", { body: { definition } }),
+        save: (definition, o = {}) => this._wf("POST", "/workflows", { body: { definition, ...(o.baseVersion !== undefined ? { base_version: o.baseVersion } : {}), ...(o.layout !== undefined ? { layout: o.layout } : {}) } }),
+        fork: (o) => this._wf("POST", "/workflows", { body: { forked_from: { owner_org: o.ownerOrg, name: o.name, version: o.version }, ...(o.newName !== undefined ? { name: o.newName } : {}) } }),
+        share: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/sharing`, { body: { orgs: o.orgs, ...(o.forkable !== undefined ? { forkable: o.forkable } : {}) } }),
+        delete: (name) => this._wf("DELETE", `/workflows/${encodeURIComponent(name)}`),
+        programs: () => this._wf("GET", "/workflows/programs"),
+      },
+      runs: {
+        start: (o) => this._wf("POST", "/workflows/runs", { body: this._wfRunBody(o), idempotencyKey: o.idempotencyKey }),
+        estimate: (o) => this._wf("POST", "/workflows/runs/estimate", { body: this._wfRunBody(o as WorkflowRunOptions) }),
+        get: (runId) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}`),
+        list: (o = {}) => this._wf("GET", "/workflows/runs", { query: { limit: o.limit, cursor: o.cursor, status: o.status, workflow: o.workflow, q: o.q } }),
+        cancel: (runId) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/cancel`, { body: {} }),
+        retry: (runId, o = {}) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/retry`, { body: { ...(o.steps !== undefined ? { steps: o.steps } : {}), ...(o.items !== undefined ? { items: o.items } : {}) } }),
+        // The route answers with the stored object itself: it is kept under `data`.
+        stepData: (runId, stepId, o = {}) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/data`, { query: { item: o.item }, raw: true }),
+        stepReport: (runId, stepId, o = {}) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/report`, { query: { item: o.item, version: o.version } }),
+        stepItems: (runId, stepId, o = {}) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepId)}/items`, { query: { limit: o.limit, cursor: o.cursor } }),
+        getCheckpoint: (runId, cid) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(cid)}`),
+        approveCheckpoint: (runId, cid, o) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(cid)}/confirm`, { body: this._wfConfirmBody(o) }),
+        downloadOutput: (runId, stepId) => this._wfDownload(`/workflows/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(stepId)}`),
+      },
+      uploads: {
+        sign: (o) => this._wf("POST", "/workflows/uploads", { body: { filename: o.filename, media_type: o.mediaType, size: o.size } }),
+      },
     };
   }
 
@@ -3579,6 +3668,118 @@ export class Valyu {
       return { success: false, error: this.workflowError(e) };
     }
   }
+
+  /** One call of the graph workflow API. Failures keep the code, status, fields and details of the API error. */
+  private async _wf(
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    path: string,
+    o: { query?: Record<string, any>; body?: any; idempotencyKey?: string; raw?: boolean } = {}
+  ): Promise<any> {
+    try {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(o.query ?? {})) {
+        if (v !== undefined && v !== null) params.append(k, String(v));
+      }
+      const url = `${this.baseUrl}${path}${params.toString() ? `?${params.toString()}` : ""}`;
+      const headers = o.idempotencyKey
+        ? { ...this.headers, "Idempotency-Key": o.idempotencyKey }
+        : this.headers;
+      const cfg = { headers, timeout: this.timeout };
+      let response: any;
+      if (method === "GET") response = await this.client.get(url, cfg);
+      else if (method === "DELETE") response = await this.client.delete(url, cfg);
+      else if (method === "PUT") response = await this.client.put(url, o.body ?? {}, cfg);
+      else response = await this.client.post(url, o.body ?? {}, cfg);
+      const data = response.data;
+      if (data !== null && typeof data === "object" && !Array.isArray(data)) {
+        return o.raw ? { success: true, data } : { success: true, ...data };
+      }
+      return { success: true, data };
+    } catch (e: any) {
+      const data = e?.response?.data;
+      const out: Record<string, any> = {
+        success: false,
+        error: apiErrorMessage(e),
+      };
+      if (typeof data?.code === "string") out.code = data.code;
+      if (e?.response?.status !== undefined) out.httpStatus = e.response.status;
+      if (Array.isArray(data?.fields)) out.fields = data.fields;
+      if (data?.details && typeof data.details === "object") out.details = data.details;
+      return out;
+    }
+  }
+
+  /** The body of run start and run estimate. */
+  private _wfRunBody(o: WorkflowRunOptions): Record<string, any> {
+    const body: Record<string, any> = { workflow: o.workflow };
+    if (o.version !== undefined) body.version = o.version;
+    if (o.ownerOrg !== undefined) body.owner_org = o.ownerOrg;
+    if (o.inputs !== undefined) body.inputs = o.inputs;
+    if (o.modules !== undefined) body.modules = o.modules;
+    if (o.tier !== undefined) body.tier = o.tier;
+    if (o.name !== undefined) body.name = o.name;
+    if (o.allowPublish !== undefined) body.allow_publish = o.allowPublish;
+    if (o.allowUltrasearch !== undefined) body.allow_ultrasearch = o.allowUltrasearch;
+    if (o.mcpCredentials !== undefined) body.mcp_credentials = o.mcpCredentials;
+    if (o.webhookUrl !== undefined) body.webhook_url = o.webhookUrl;
+    return body;
+  }
+
+  /** The body of a checkpoint approval. */
+  private _wfConfirmBody(o: WorkflowCheckpointApproveOptions): Record<string, any> {
+    const body: Record<string, any> = { revision: o.revision };
+    if (o.outputs) {
+      body.outputs = o.outputs.map((x) => ({
+        base: x.base,
+        ...(x.reportMarkdown !== undefined ? { report_markdown: x.reportMarkdown } : {}),
+        ...(x.uploadId !== undefined ? { upload_id: x.uploadId } : {}),
+      }));
+    }
+    if (o.context) {
+      body.context = o.context.map((x) => ({
+        name: x.name,
+        ...(x.text !== undefined ? { text: x.text } : {}),
+        ...(x.uploadId !== undefined ? { upload_id: x.uploadId } : {}),
+      }));
+    }
+    if (o.data) {
+      body.data = o.data.map((x) => ({ base: x.base, version_ref: x.versionRef, rows: x.rows }));
+    }
+    if (o.note !== undefined) body.note = o.note;
+    return body;
+  }
+
+  /** Download the file of an output step. */
+  private async _wfDownload(path: string): Promise<any> {
+    try {
+      const response = await this.client.get(`${this.baseUrl}${path}`, {
+        headers: this.headers,
+        timeout: this.timeout,
+        responseType: "arraybuffer",
+      });
+      const disposition: string | undefined = response.headers?.["content-disposition"];
+      const match = disposition ? /filename="?([^";]+)"?/i.exec(disposition) : null;
+      return {
+        success: true,
+        data: Buffer.from(response.data),
+        contentType: response.headers?.["content-type"] ?? null,
+        filename: match ? match[1] : null,
+      };
+    } catch (e: any) {
+      const status = e?.response?.status;
+      let data: any = e?.response?.data;
+      if (data && typeof data === "object" && !Array.isArray(data) && typeof data.toString === "function" && (data instanceof ArrayBuffer || Buffer.isBuffer(data))) {
+        try { data = JSON.parse(Buffer.from(data as any).toString("utf8")); } catch { data = undefined; }
+      }
+      const out: Record<string, any> = {
+        success: false,
+        error: String(data?.error ?? data?.message ?? e?.message),
+      };
+      if (typeof data?.code === "string") out.code = data.code;
+      if (status !== undefined) out.httpStatus = status;
+      return out;
+    }
+  }
 }
 
 export type {
@@ -3750,4 +3951,42 @@ export type {
   WorkflowVersionsResponse,
   WorkflowPreviewResponse,
   WorkflowDeleteResponse,
+  WorkflowApiError,
+  WorkflowApiResult,
+  WorkflowBinding,
+  WorkflowCheckpointApproveOptions,
+  WorkflowCheckpointStep,
+  WorkflowCustomAgent,
+  WorkflowDefinition,
+  WorkflowDefinitionGetOptions,
+  WorkflowDefinitionListOptions,
+  WorkflowDefinitionSaveOptions,
+  WorkflowEstimate,
+  WorkflowForEach,
+  WorkflowForkOptions,
+  WorkflowInputDef,
+  WorkflowIssue,
+  WorkflowMcpCredential,
+  WorkflowMcpServer,
+  WorkflowOutputEntry,
+  WorkflowOutputStep,
+  WorkflowOutputType,
+  WorkflowPublishStep,
+  WorkflowQaGateStep,
+  WorkflowResearchStep,
+  WorkflowRetryOptions,
+  WorkflowRun,
+  WorkflowRunCost,
+  WorkflowRunListOptions,
+  WorkflowRunOptions,
+  WorkflowRunStepView,
+  WorkflowRunSummary,
+  WorkflowRunTier,
+  WorkflowShareOptions,
+  WorkflowStep,
+  WorkflowStepMode,
+  WorkflowStepSettings,
+  WorkflowUploadSignOptions,
+  WorkflowVerifyStep,
+  WorkflowVerifyTier,
 } from "./types";
