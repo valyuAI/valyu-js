@@ -1992,6 +1992,7 @@ export interface WorkflowDefinitionListOptions {
   kind?: "template" | "graph";
   scope?: "valyu" | "org" | "all";
   q?: string;
+  /** Cuts the template list only. With `kind: "graph"`, the API returns all graph rows and `next_cursor` is always null. */
   limit?: number;
   cursor?: string;
 }
