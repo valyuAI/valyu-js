@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.3
+
+- New graph workflows API. `workflows.definitions` has `list`, `get`, `versions`, `validate`, `save`, `setLayout`, `fork`, `share`, `delete` and `programs`. `workflows.runs` has `start`, `estimate`, `get`, `wait` (poll until the run ends or waits at a checkpoint), `list`, `cancel`, `retry`, `stepData`, `stepReport`, `stepItems`, `getCheckpoint`, `approveCheckpoint` and `downloadOutput`. `workflows.uploads.sign` signs an upload URL for a large file input, and `workflows.uploads.upload` signs and sends the bytes. A failed call returns `{ success: false, error, code, httpStatus, fields, details }`. The `error` text holds the error code and each issue with its code, step and path, for example `ref_old_form (step F1, path steps.F1.inputs.0)`.
+- New exported types for definitions, steps, bindings, `for_each`, custom agent settings and runs.
+- `WorkflowDefinition` has an optional `client_data` object. The SDK sends and returns it as it is.
+- The task template methods (`workflows.list`, `get`, `versions`, `preview`, `create`, `update`, `delete`) are marked `@deprecated`. They keep working. Use the new methods.
+
 ## 2.12.2
 
 - DeepResearch: new `tools.ultrasearch` option on `deepresearch.create()`. Pass `true` for the default spend cap, or `{ max_usd: number }` for your own cap in US dollars (above 0). `false` or omitted leaves it off. Ultrasearch works in `heavy` and `max` modes only, and the API refuses it on a task with a historical date bound. The SDK rejects a `max_usd` that is not a finite number above 0. Its charges appear as ordinary lines in `cost_breakdown.tools` and `cost_breakdown.datasets`. The response `tools` field can echo `ultrasearch`. New exported `UltrasearchConfig` type.
