@@ -67,6 +67,13 @@ describe("workflows.definitions", () => {
     expect(put.mock.calls[0][1]).toEqual({ layout: { A: { x: 0, y: 0 } }, version: 2 });
   });
 
+  it("sends client_data inside the definition as it is", async () => {
+    const { valyu, post } = makeClient({});
+    const def = { ...DEF, client_data: { ui: { color: "blue" } } };
+    await valyu.workflows.definitions.save(def);
+    expect(post.mock.calls[0][1]).toEqual({ definition: def });
+  });
+
   it("forks with forked_from", async () => {
     const { valyu, post } = makeClient({});
     await valyu.workflows.definitions.fork({ ownerOrg: "valyu", name: "a", version: 1, newName: "mine" });

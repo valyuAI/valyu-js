@@ -1986,6 +1986,8 @@ export interface WorkflowDefinition {
   steps: Record<string, WorkflowStep>;
   outputs: WorkflowOutputEntry[];
   catalogue?: Record<string, any>;
+  /** Your own JSON object. The server keeps it and returns it as it is. */
+  client_data?: Record<string, any>;
 }
 
 /**
