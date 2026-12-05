@@ -272,7 +272,72 @@ const result = await valyu.batch.waitForCompletion(batch.batch_id, {
 
 ### Workflows
 
-Templated DeepResearch starting points - curated by Valyu or created by your org - with typed `{variable}` placeholders and version history.
+Graph workflows: a definition is data. It holds inputs and a graph of steps. The step kinds are research, verify, output, checkpoint, qa_gate and publish. Compile the definition, save it, then run it.
+
+```typescript
+import { Valyu, type WorkflowDefinition } from "valyu-js";
+
+const valyu = new Valyu(process.env.VALYU_API_KEY);
+const definition: WorkflowDefinition = {
+  name: "company-brief",
+  inputs: { company: { type: "string", max_length: 120 } },
+  steps: {
+    R1: { kind: "research", mode: "fast", query: "Profile {{inputs.company}}: business, owners, risks." },
+    C1: { kind: "checkpoint", reviews: ["R1.report"] },
+    F1: { kind: "output", type: "docx", program: "agent",
+          instructions: "A one-page brief. Plain tone.", inputs: ["C1.R1.report"] },
+  },
+  outputs: ["C1.R1.report", "F1.file"],
+};
+const wf = valyu.workflows;
+
+// 1. Validate (free). A definition that does not compile gives ok: false, not an error.
+const check = await wf.definitions.validate(definition);
+if (check.success) for (const i of check.errors) console.log(i.code, i.step, i.path, i.message);
+
+// 2. Save the next version of the name. A refused save has code
+//    "workflow_definition.invalid" and `error` lists each issue with its step and path.
+const saved = await wf.definitions.save(definition);
+
+// 3. Estimate (free). `inputs` can be partial. The price is in credits and is provisional.
+const est = await wf.runs.estimate({ workflow: "company-brief", inputs: { company: "Acme" }, tier: "fast" });
+
+// 4. Start a run. This reserves spend. A repeat with the same key gives the same run.
+const run = await wf.runs.start({
+  workflow: "company-brief", inputs: { company: "Acme" }, tier: "fast",
+  idempotencyKey: "company-brief-acme-1",
+});
+if (!run.success) throw new Error(run.error);
+
+// 5. Poll. wait() returns when the run ends or waits at a checkpoint.
+let state = await wf.runs.wait(run.run_id);
+
+// 6. Review each checkpoint, then release it.
+while (state.success && state.status === "awaiting_input") {
+  for (const cp of state.pending_checkpoints) {
+    const review = await wf.runs.getCheckpoint(run.run_id, cp.id); // reviewed outputs, editable lists
+    if (!review.success) throw new Error(review.error);
+    await wf.runs.approveCheckpoint(run.run_id, cp.id, { revision: review.revision });
+  }
+  state = await wf.runs.wait(run.run_id);
+}
+
+// 7. Read the result.
+if (state.success && state.status === "completed") {
+  const report = await wf.runs.stepReport(run.run_id, "R1");
+  const brief = await wf.runs.downloadOutput(run.run_id, "F1");
+  if (brief.success) require("fs").writeFileSync("brief.docx", brief.data);
+}
+```
+
+Every call returns `{ success: true, ...body }` or `{ success: false, error, code, httpStatus, fields, details }`. A failed call does not throw. The `error` text holds the error code and each issue with its `step` and `path`. Run statuses are `queued`, `running`, `awaiting_input`, `completed`, `failed` and `cancelled`. Prices are provisional and can change.
+
+#### Task templates (deprecated)
+
+The task template methods below keep working. Use the graph workflows above.
+
+
+Templated DeepResearch starting points (deprecated) - curated by Valyu or created by your org - with typed `{variable}` placeholders and version history.
 
 ```typescript
 // Browse curated workflows

@@ -1802,6 +1802,24 @@ export interface WorkflowDeleteResponse {
 export type WorkflowStepMode = "fast" | "standard" | "heavy" | "max";
 export type WorkflowVerifyTier = "fast" | "standard" | "heavy";
 export type WorkflowRunTier = "fast" | "standard" | "heavy";
+export type WorkflowRunStatus =
+  | "queued"
+  | "running"
+  | "awaiting_input"
+  | "completed"
+  | "failed"
+  | "cancelled";
+export type WorkflowStepStatus =
+  | "pending"
+  | "ready"
+  | "dispatching"
+  | "running"
+  | "qa"
+  | "done"
+  | "failed"
+  | "blocked"
+  | "awaiting_input"
+  | "skipped";
 export type WorkflowOutputType =
   | "xlsx"
   | "csv"
@@ -1897,6 +1915,11 @@ export interface WorkflowResearchStep extends WorkflowStepCommon {
   outline_pins?: string[];
   settings?: WorkflowStepSettings;
   attach_inputs?: string[];
+  /** Only in a workflow with exactly one step. */
+  output_formats?: any[];
+  /** Only in a workflow with exactly one step. */
+  deliverables?: Array<{ type: string; description: string }>;
+  deliverables_template?: boolean;
   /** A JSON-schema object. It gives the step a second output, `<step>.output_data`. */
   output_schema?: Record<string, any>;
   list_check?: boolean | { name_field: string; evidence_field?: string };
@@ -1918,6 +1941,8 @@ export interface WorkflowOutputStep extends WorkflowStepCommon {
   inputs?: string[];
   /** Required for the `agent` program. */
   instructions?: string;
+  /** Program `agent` only. For a `<step>.research_data` input: `"all"` or table names. Keyed by the ref. */
+  tables?: Record<string, "all" | string[]>;
   brand_collection_id?: string;
 }
 
@@ -1963,8 +1988,13 @@ export interface WorkflowDefinition {
   catalogue?: Record<string, any>;
 }
 
+/**
+ * One compile issue. It is an item of `errors` and `warnings` of `definitions.validate()`,
+ * and of `details.errors` of a refused save (422 `workflow_definition.invalid`).
+ * `path` is for example `["steps", "R1", "query"]`.
+ */
 export interface WorkflowIssue {
-  severity?: string;
+  severity?: "error" | "warning";
   code: string;
   message: string;
   step?: string;
@@ -1980,7 +2010,13 @@ export interface WorkflowApiError {
   code?: string;
   httpStatus?: number;
   fields?: Array<{ field: string; message: string; code?: string }>;
-  details?: Record<string, any>;
+  /** Extra data. A refused save has `errors` and `warnings`. A version conflict has `latest_version`. */
+  details?: {
+    errors?: WorkflowIssue[];
+    warnings?: WorkflowIssue[];
+    latest_version?: number | null;
+    [key: string]: any;
+  };
 }
 
 export type WorkflowApiResult<T> =
@@ -2059,7 +2095,7 @@ export interface WorkflowRunOptions {
 export interface WorkflowRunListOptions {
   limit?: number;
   cursor?: string;
-  status?: string;
+  status?: WorkflowRunStatus;
   /** Only runs of this definition name. */
   workflow?: string;
   /** Search in run names. */
@@ -2082,6 +2118,28 @@ export interface WorkflowCheckpointApproveOptions {
   note?: string;
 }
 
+export interface WorkflowLayoutOptions {
+  /** Editor positions: `{ stepId: { x, y } }`. */
+  layout: Record<string, { x: number; y: number }>;
+  /** The version to change. The default is the latest. */
+  version?: number;
+}
+
+export interface WorkflowWaitOptions {
+  /** The wait ends after this time and returns the last response. Default 3600000 (one hour). */
+  timeoutMs?: number;
+  /** Time between two reads. Default 5000. */
+  intervalMs?: number;
+  /** Stop when the run waits at a checkpoint. Default true. */
+  stopAtCheckpoint?: boolean;
+}
+
+export interface WorkflowUploadOptions {
+  data: Buffer | Uint8Array;
+  filename: string;
+  mediaType: string;
+}
+
 export interface WorkflowUploadSignOptions {
   filename: string;
   mediaType: string;
@@ -2098,7 +2156,7 @@ export interface WorkflowRunCost {
 export interface WorkflowRunStepView {
   id: string;
   kind: string | null;
-  status: string;
+  status: WorkflowStepStatus;
   task_id: string | null;
   version: number | null;
   attempts: number;
@@ -2113,7 +2171,7 @@ export interface WorkflowRunSummary {
   run_id: string;
   name: string;
   workflow: { name: string; version: number; owner_org?: string; owner_org_slug?: string };
-  status: string;
+  status: WorkflowRunStatus;
   reason: string | null;
   tier: string;
   created_at: string;
@@ -2124,6 +2182,7 @@ export interface WorkflowRunSummary {
 export interface WorkflowRun extends WorkflowRunSummary {
   modules: Record<string, boolean>;
   steps: WorkflowRunStepView[];
+  /** Each checkpoint that waits for you. Read it with `getCheckpoint`, then send `approveCheckpoint` with its `revision`. */
   pending_checkpoints: Array<{ id: string; revision: number }>;
   confirmed_checkpoints: Array<Record<string, any>>;
   /** Present when the run is `completed`. */

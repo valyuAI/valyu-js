@@ -3,6 +3,7 @@
  * each call sends, and the shape of a failure.
  */
 
+import axios from "axios";
 import { Valyu } from "../src/index";
 
 function makeClient(data: any = { ok: true }) {
@@ -59,6 +60,13 @@ describe("workflows.definitions", () => {
     expect(post.mock.calls[0][1]).toEqual({ definition: DEF, base_version: 2, layout: { A: { x: 1, y: 2 } } });
   });
 
+  it("changes the layout of a version", async () => {
+    const { valyu, put } = makeClient({});
+    await valyu.workflows.definitions.setLayout("demo", { layout: { A: { x: 0, y: 0 } }, version: 2 });
+    expect(put.mock.calls[0][0]).toBe(`${BASE}/workflows/demo/layout`);
+    expect(put.mock.calls[0][1]).toEqual({ layout: { A: { x: 0, y: 0 } }, version: 2 });
+  });
+
   it("forks with forked_from", async () => {
     const { valyu, post } = makeClient({});
     await valyu.workflows.definitions.fork({ ownerOrg: "valyu", name: "a", version: 1, newName: "mine" });
@@ -88,7 +96,73 @@ describe("workflows.definitions", () => {
   });
 });
 
+describe("workflow error text", () => {
+  it("names the code, step and path of each compile issue", async () => {
+    const { valyu, post } = makeClient();
+    const issue = {
+      severity: "error", code: "ref_old_form", step: "F1",
+      path: ["steps", "F1", "inputs", "0"], message: 'use "C1.R1.report"',
+    };
+    post.mockRejectedValue({
+      message: "Request failed",
+      response: {
+        status: 422,
+        data: { error: "The workflow definition does not compile; see `errors`", code: "workflow_definition.invalid", details: { errors: [issue], warnings: [] } },
+      },
+    });
+    const r: any = await valyu.workflows.definitions.save(DEF);
+    expect(r.code).toBe("workflow_definition.invalid");
+    expect(r.details.errors[0]).toEqual(issue);
+    expect(r.error).toContain("[workflow_definition.invalid]");
+    expect(r.error).toContain("ref_old_form (step F1, path steps.F1.inputs.0)");
+    expect(r.error).toContain('use "C1.R1.report"');
+  });
+
+  it("lists field problems and the latest version, and caps the list", async () => {
+    const { valyu, post } = makeClient();
+    post.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { error: "bad", code: "request.invalid", fields: [{ field: "tier", message: "must be fast, standard or heavy" }], details: { latest_version: 4 } },
+      },
+    });
+    const r: any = await valyu.workflows.runs.start({ workflow: "w" });
+    expect(r.error).toContain("field tier: must be fast, standard or heavy");
+    expect(r.error).toContain("latest_version 4");
+    post.mockRejectedValue({
+      response: { status: 422, data: { error: "x", code: "y", details: { errors: Array.from({ length: 25 }, (_, i) => ({ code: `c${i}`, message: "m" })) } } },
+    });
+    const many: any = await valyu.workflows.definitions.save(DEF);
+    expect(many.error).toContain("and 15 more (see `details`)");
+    expect(many.details.errors).toHaveLength(25);
+  });
+});
+
 describe("workflows.runs", () => {
+  it("waits until the run waits at a checkpoint, or ends", async () => {
+    const { valyu, get } = makeClient();
+    get
+      .mockResolvedValueOnce({ data: { status: "running" } })
+      .mockResolvedValueOnce({ data: { status: "awaiting_input", pending_checkpoints: [{ id: "C1", revision: 0 }] } })
+      .mockResolvedValueOnce({ data: { status: "completed" } });
+    const a: any = await valyu.workflows.runs.wait("wfr_1", { intervalMs: 1 });
+    expect(a.status).toBe("awaiting_input");
+    expect(get).toHaveBeenCalledTimes(2);
+    const b: any = await valyu.workflows.runs.wait("wfr_1", { intervalMs: 1, stopAtCheckpoint: false });
+    expect(b.status).toBe("completed");
+  });
+
+  it("returns a failed read and honours the timeout", async () => {
+    const { valyu, get } = makeClient();
+    get.mockRejectedValueOnce({ response: { status: 404, data: { error: "no", code: "workflow_run.not_found" } } });
+    const a: any = await valyu.workflows.runs.wait("wfr_1");
+    expect(a.success).toBe(false);
+    expect(a.code).toBe("workflow_run.not_found");
+    get.mockResolvedValue({ data: { status: "running" } });
+    const b: any = await valyu.workflows.runs.wait("wfr_1", { timeoutMs: 0, intervalMs: 1000 });
+    expect(b.status).toBe("running");
+  });
+
   it("starts a run with snake_case fields and an idempotency key", async () => {
     const { valyu, post } = makeClient({ run_id: "wfr_1" });
     await valyu.workflows.runs.start({
@@ -169,6 +243,18 @@ describe("workflows.runs", () => {
 });
 
 describe("workflows.uploads", () => {
+  it("signs, then sends the bytes without the API key", async () => {
+    const { valyu, post } = makeClient({ upload_id: "fup_1", url: "https://s3.example/x", headers: { "content-type": "application/pdf" } });
+    const put = jest.spyOn(axios, "put").mockResolvedValue({ status: 200 } as any);
+    const data = Buffer.from("abc");
+    const r: any = await valyu.workflows.uploads.upload({ data, filename: "a.pdf", mediaType: "application/pdf" });
+    expect(r).toEqual({ success: true, upload_id: "fup_1" });
+    expect(post.mock.calls[0][1]).toEqual({ filename: "a.pdf", media_type: "application/pdf", size: 3 });
+    expect(put.mock.calls[0][0]).toBe("https://s3.example/x");
+    expect(put.mock.calls[0][2]?.headers).toEqual({ "content-type": "application/pdf" });
+    put.mockRestore();
+  });
+
   it("signs an upload", async () => {
     const { valyu, post } = makeClient({ upload_id: "fup_1" });
     await valyu.workflows.uploads.sign({ filename: "a.pdf", mediaType: "application/pdf", size: 10 });

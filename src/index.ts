@@ -14,7 +14,10 @@ import type {
   WorkflowRunSummary,
   WorkflowRetryOptions,
   WorkflowShareOptions,
+  WorkflowUploadOptions,
   WorkflowUploadSignOptions,
+  WorkflowLayoutOptions,
+  WorkflowWaitOptions,
 } from "./types";
 import { createHmac, timingSafeEqual } from "crypto";
 import http from "http";
@@ -522,6 +525,37 @@ function apiErrorMessage(e: any): string {
   return `${summary}: ${details.join("; ")}`;
 }
 
+/**
+ * The `error` text of a failed graph workflow call. It holds the API message, the error code,
+ * and each issue (compile error, field problem) with its code, step and path, so a caller can
+ * fix a definition from the text alone. `code`, `fields` and `details` stay on the result.
+ */
+function workflowErrorMessage(e: any, bodyOverride?: any): string {
+  const data = bodyOverride ?? e?.response?.data;
+  const base = String(data?.error ?? data?.message ?? e?.message);
+  const lines: string[] = [];
+  const issueText = (item: any): string => {
+    if (!item || typeof item !== "object") return String(item);
+    const where: string[] = [];
+    if (item.step) where.push(`step ${item.step}`);
+    if (Array.isArray(item.path) && item.path.length) where.push(`path ${item.path.join(".")}`);
+    else if (item.field) where.push(`field ${item.field}`);
+    const head = item.code ? (where.length ? `${item.code} (${where.join(", ")})` : item.code) : where.join(", ");
+    return head && item.message ? `${head}: ${item.message}` : head || String(item.message ?? "");
+  };
+  const details = data?.details && typeof data.details === "object" ? data.details : {};
+  for (const key of ["errors", "invalid_orgs"]) {
+    if (Array.isArray(details[key])) lines.push(...details[key].map(issueText));
+  }
+  if (Array.isArray(data?.fields)) lines.push(...data.fields.map(issueText));
+  if (details.latest_version !== undefined) lines.push(`latest_version ${details.latest_version}`);
+  const shown = lines.slice(0, 10);
+  if (lines.length > 10) shown.push(`and ${lines.length - 10} more (see \`details\`)`);
+  const code = typeof data?.code === "string" ? data.code : undefined;
+  const text = code && !base.includes(code) ? `${base} [${code}]` : base;
+  return shown.length ? `${text}: ${shown.join("; ")}` : text;
+}
+
 const MAX_FILE_CONTEXT_CHARS = 50000;
 const MAX_TOTAL_FILE_CONTEXT_CHARS = 100000;
 
@@ -799,7 +833,10 @@ export class Valyu {
       get: (name: string, options?: WorkflowDefinitionGetOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       versions: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ versions: any[] }>>;
       validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null }>>;
+      /** Save the next version of a name. A refused save has `code` `workflow_definition.invalid`; `error` and `details.errors` list each issue with its code, step and path. */
       save: (definition: WorkflowDefinition, options?: WorkflowDefinitionSaveOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      /** Change the editor positions of steps. It does not change the compile digest. */
+      setLayout: (name: string, options: WorkflowLayoutOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       fork: (options: WorkflowForkOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       share: (name: string, options: WorkflowShareOptions) => Promise<WorkflowApiResult<{ name: string; shared_with: string[]; forkable: boolean }>>;
       delete: (name: string) => Promise<WorkflowApiResult<{ name: string; deleted: boolean; deleted_at: string; versions: number }>>;
@@ -811,7 +848,10 @@ export class Valyu {
       start: (options: WorkflowRunOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       /** Price range for a run. It creates nothing and accepts partial inputs. */
       estimate: (options: Omit<WorkflowRunOptions, "idempotencyKey" | "webhookUrl">) => Promise<WorkflowApiResult<{ estimate: WorkflowEstimate; consents_needed: string[]; [key: string]: any }>>;
+      /** Read a run. `status` is queued, running, awaiting_input, completed, failed or cancelled. `pending_checkpoints` lists each checkpoint that waits for you. */
       get: (runId: string) => Promise<WorkflowApiResult<WorkflowRun>>;
+      /** Poll `get` until the run ends, or until it waits at a checkpoint. After `timeoutMs` it returns the last response: read `status`. */
+      wait: (runId: string, options?: WorkflowWaitOptions) => Promise<WorkflowApiResult<WorkflowRun>>;
       list: (options?: WorkflowRunListOptions) => Promise<WorkflowApiResult<{ runs: WorkflowRunSummary[]; next_cursor: string | null }>>;
       cancel: (runId: string) => Promise<WorkflowApiResult<WorkflowRun>>;
       /** Retry failed steps or items. This reserves spend. */
@@ -827,6 +867,8 @@ export class Valyu {
     uploads: {
       /** Sign an upload URL for a large file input. */
       sign: (options: WorkflowUploadSignOptions) => Promise<WorkflowApiResult<{ upload_id: string; url: string; method: string; headers: Record<string, string>; expires_at: string }>>;
+      /** Sign an upload, send the bytes, and return the `upload_id`. Use `{ upload_id }` as the input value in `runs.start()`. */
+      upload: (options: WorkflowUploadOptions) => Promise<WorkflowApiResult<{ upload_id: string }>>;
     };
   };
 
@@ -931,6 +973,7 @@ export class Valyu {
         versions: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg } }),
         validate: (definition) => this._wf("POST", "/workflows/validate", { body: { definition } }),
         save: (definition, o = {}) => this._wf("POST", "/workflows", { body: { definition, ...(o.baseVersion !== undefined ? { base_version: o.baseVersion } : {}), ...(o.layout !== undefined ? { layout: o.layout } : {}) } }),
+        setLayout: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}) } }),
         fork: (o) => this._wf("POST", "/workflows", { body: { forked_from: { owner_org: o.ownerOrg, name: o.name, version: o.version }, ...(o.newName !== undefined ? { name: o.newName } : {}) } }),
         share: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/sharing`, { body: { orgs: o.orgs, ...(o.forkable !== undefined ? { forkable: o.forkable } : {}) } }),
         delete: (name) => this._wf("DELETE", `/workflows/${encodeURIComponent(name)}`),
@@ -940,6 +983,7 @@ export class Valyu {
         start: (o) => this._wf("POST", "/workflows/runs", { body: this._wfRunBody(o), idempotencyKey: o.idempotencyKey }),
         estimate: (o) => this._wf("POST", "/workflows/runs/estimate", { body: this._wfRunBody(o as WorkflowRunOptions) }),
         get: (runId) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}`),
+        wait: (runId, o = {}) => this._wfWait(runId, o),
         list: (o = {}) => this._wf("GET", "/workflows/runs", { query: { limit: o.limit, cursor: o.cursor, status: o.status, workflow: o.workflow, q: o.q } }),
         cancel: (runId) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/cancel`, { body: {} }),
         retry: (runId, o = {}) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/retry`, { body: { ...(o.steps !== undefined ? { steps: o.steps } : {}), ...(o.items !== undefined ? { items: o.items } : {}) } }),
@@ -953,6 +997,7 @@ export class Valyu {
       },
       uploads: {
         sign: (o) => this._wf("POST", "/workflows/uploads", { body: { filename: o.filename, media_type: o.mediaType, size: o.size } }),
+        upload: (o) => this._wfUpload(o),
       },
     };
   }
@@ -3699,7 +3744,7 @@ export class Valyu {
       const data = e?.response?.data;
       const out: Record<string, any> = {
         success: false,
-        error: apiErrorMessage(e),
+        error: workflowErrorMessage(e),
       };
       if (typeof data?.code === "string") out.code = data.code;
       if (e?.response?.status !== undefined) out.httpStatus = e.response.status;
@@ -3773,11 +3818,41 @@ export class Valyu {
       }
       const out: Record<string, any> = {
         success: false,
-        error: String(data?.error ?? data?.message ?? e?.message),
+        error: workflowErrorMessage(e, data),
       };
       if (typeof data?.code === "string") out.code = data.code;
       if (status !== undefined) out.httpStatus = status;
       return out;
+    }
+  }
+
+  /** Poll a run until it ends, or waits at a checkpoint. */
+  private async _wfWait(runId: string, o: WorkflowWaitOptions): Promise<any> {
+    const timeoutMs = o.timeoutMs ?? 3_600_000;
+    const intervalMs = o.intervalMs ?? 5_000;
+    const stopAtCheckpoint = o.stopAtCheckpoint ?? true;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const r = await this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}`);
+      if (!r.success) return r;
+      if (["completed", "failed", "cancelled"].includes(r.status) || (stopAtCheckpoint && r.status === "awaiting_input")) return r;
+      if (Date.now() + intervalMs > deadline) return r;
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    }
+  }
+
+  /** Sign an upload, then send the bytes to the signed URL. */
+  private async _wfUpload(o: WorkflowUploadOptions): Promise<any> {
+    const signed = await this._wf("POST", "/workflows/uploads", {
+      body: { filename: o.filename, media_type: o.mediaType, size: o.data.byteLength },
+    });
+    if (!signed.success) return signed;
+    try {
+      // A plain request: the signed URL carries its own authorisation, so the API key stays out of it.
+      await axios.put(signed.url, o.data, { headers: signed.headers ?? {}, timeout: this.timeout, maxBodyLength: Infinity });
+      return { success: true, upload_id: signed.upload_id };
+    } catch (e: any) {
+      return { success: false, error: `Upload failed: ${e?.response?.status ?? e?.message}`, httpStatus: e?.response?.status };
     }
   }
 }
@@ -3986,7 +4061,12 @@ export type {
   WorkflowStep,
   WorkflowStepMode,
   WorkflowStepSettings,
+  WorkflowUploadOptions,
   WorkflowUploadSignOptions,
+  WorkflowLayoutOptions,
+  WorkflowWaitOptions,
+  WorkflowRunStatus,
+  WorkflowStepStatus,
   WorkflowVerifyStep,
   WorkflowVerifyTier,
 } from "./types";
