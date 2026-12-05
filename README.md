@@ -299,7 +299,7 @@ if (check.success) for (const i of check.errors) console.log(i.code, i.step, i.p
 //    "workflow_definition.invalid" and `error` lists each issue with its step and path.
 const saved = await wf.definitions.save(definition);
 
-// 3. Estimate (free). `inputs` can be partial. The price is in credits and is provisional.
+// 3. Estimate (free). `inputs` can be partial. The estimate gives credits (`min`, `max`) and USD (`usd.min`, `usd.max`). It is provisional.
 const est = await wf.runs.estimate({ workflow: "company-brief", inputs: { company: "Acme" }, tier: "fast" });
 
 // 4. Start a run. This reserves spend. A repeat with the same key gives the same run.

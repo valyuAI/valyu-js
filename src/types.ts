@@ -2146,11 +2146,14 @@ export interface WorkflowUploadSignOptions {
   size: number;
 }
 
+/** The cost view of a run. It gives USD and credits (the credit fields are absent on an older server). */
 export interface WorkflowRunCost {
   children_usd: number;
-  workflow_charge: { label: string; usd: number; provisional?: boolean };
+  workflow_charge: { label: string; usd: number; credits?: number; provisional?: boolean };
   edits?: { label: string; usd: number };
   total_usd: number;
+  children_credits?: number;
+  total_credits?: number;
 }
 
 export interface WorkflowRunStepView {
@@ -2190,10 +2193,12 @@ export interface WorkflowRun extends WorkflowRunSummary {
   [key: string]: any;
 }
 
+/** The estimate gives credits (`min`, `max`) and USD (`usd.min`, `usd.max`; absent on an older server). */
 export interface WorkflowEstimate {
   currency: string;
   min: number;
   max: number;
+  usd?: { min: number; max: number };
   /** True while the prices are provisional. */
   stub: boolean;
   note: string;
