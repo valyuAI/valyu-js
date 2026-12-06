@@ -1791,3 +1791,418 @@ export interface WorkflowDeleteResponse {
   deleted_at?: string;
   error?: string;
 }
+
+// ---------------------------------------------------------------------------
+// Workflow graph API Types (definitions and runs)
+// A definition is a graph of steps. Save it, then start runs of it.
+// Definition objects use the wire names of the API (snake_case), as written
+// in the API reference, and the SDK sends them as you give them.
+// ---------------------------------------------------------------------------
+
+export type WorkflowStepMode = "fast" | "standard" | "heavy" | "max";
+export type WorkflowVerifyTier = "fast" | "standard" | "heavy";
+export type WorkflowRunTier = "fast" | "standard" | "heavy";
+export type WorkflowRunStatus =
+  | "queued"
+  | "running"
+  | "awaiting_input"
+  | "completed"
+  | "failed"
+  | "cancelled";
+export type WorkflowStepStatus =
+  | "pending"
+  | "ready"
+  | "dispatching"
+  | "running"
+  | "qa"
+  | "done"
+  | "failed"
+  | "blocked"
+  | "awaiting_input"
+  | "skipped";
+export type WorkflowOutputType =
+  | "xlsx"
+  | "csv"
+  | "docx"
+  | "pptx"
+  | "html"
+  | "json"
+  | "md";
+
+/** An input of a definition. A `string` input needs `max_length`. */
+export type WorkflowInputDef =
+  | { type: "string"; max_length: number; required?: boolean; description?: string }
+  | { type: "number"; min?: number; max?: number; required?: boolean; description?: string }
+  | { type: "date"; required?: boolean; description?: string }
+  | { type: "enum"; values: string[]; default?: string; required?: boolean; description?: string }
+  | { type: "file"; accept?: string[]; required?: boolean; description?: string };
+
+/**
+ * A binding of a research step. `from` is `<step>.report`, `<step>.output_data`,
+ * `<step>.file`, `<step>.research_data`, or `<gate>.<origin>.report|file`.
+ */
+export interface WorkflowBinding {
+  from: string;
+  as?: "previous_report" | "attachment" | "data" | "research_data";
+  carry?: "cited" | "all" | "none";
+  max_sources?: number;
+  /** Only on a `.research_data` binding: `"all"` or table names. */
+  tables?: "all" | string[];
+  optional?: boolean;
+}
+
+export interface WorkflowForEach {
+  /** `<step>.output_data` of a research step that has an `output_schema`. */
+  from: string;
+  /** Property names joined with `.` that lead to the list. The list needs `maxItems`. */
+  path: string;
+  key?: string;
+  on_item_failure?: "continue" | "fail_step";
+}
+
+/** Run a step on a custom agent. Give exactly one of `name`, `id` or `slug`. */
+export interface WorkflowCustomAgent {
+  name?: string;
+  id?: string;
+  slug?: string;
+  version?: number | string;
+}
+
+export interface WorkflowMcpServer {
+  url: string;
+  name?: string;
+  tool_prefix?: string;
+  transport?: "http" | "sse";
+  allowed_tools?: string[];
+  /** Says only that the server needs credentials. Send them in `mcpCredentials` at run start. */
+  auth?: { type: "bearer" | "header" };
+}
+
+export interface WorkflowStepSettings {
+  search_params?: {
+    search_type?: "all" | "web" | "proprietary";
+    included_sources?: string[];
+    excluded_sources?: string[];
+    start_date?: string;
+    end_date?: string;
+    country_code?: string;
+  };
+  tools?: Record<string, any>;
+  hitl?: Record<string, boolean>;
+  report_length?: number;
+  urls?: string[];
+  previous_reports?: string[];
+  mcp_servers?: WorkflowMcpServer[];
+  custom_agent?: WorkflowCustomAgent;
+}
+
+interface WorkflowStepCommon {
+  /** `modules.<name>`: the step runs only when that module is on. */
+  when?: string;
+  after?: string[];
+  description?: string;
+}
+
+export interface WorkflowResearchStep extends WorkflowStepCommon {
+  kind: "research";
+  query: string;
+  research_strategy?: string;
+  report_format?: string;
+  mode?: WorkflowStepMode;
+  owns?: string[];
+  mentions?: string[];
+  inputs?: WorkflowBinding[];
+  outline_pins?: string[];
+  settings?: WorkflowStepSettings;
+  attach_inputs?: string[];
+  /** Only in a workflow with exactly one step. */
+  output_formats?: any[];
+  /** Only in a workflow with exactly one step. */
+  deliverables?: Array<{ type: string; description: string }>;
+  deliverables_template?: boolean;
+  /** A JSON-schema object. It gives the step a second output, `<step>.output_data`. */
+  output_schema?: Record<string, any>;
+  list_check?: boolean | { name_field: string; evidence_field?: string };
+  for_each?: WorkflowForEach;
+}
+
+export interface WorkflowVerifyStep extends WorkflowStepCommon {
+  kind: "verify";
+  inputs?: string[];
+  tier?: WorkflowVerifyTier;
+  readthrough?: boolean;
+}
+
+export interface WorkflowOutputStep extends WorkflowStepCommon {
+  kind: "output";
+  type: WorkflowOutputType;
+  /** `fixed:<name>@<version>` or `agent`. */
+  program: string;
+  inputs?: string[];
+  /** Required for the `agent` program. */
+  instructions?: string;
+  /** Program `agent` only. For a `<step>.research_data` input: `"all"` or table names. Keyed by the ref. */
+  tables?: Record<string, "all" | string[]>;
+  brand_collection_id?: string;
+}
+
+export interface WorkflowQaGateStep extends WorkflowStepCommon {
+  kind: "qa_gate";
+  inputs?: string[];
+  checks?: string[];
+}
+
+export interface WorkflowCheckpointStep extends WorkflowStepCommon {
+  kind: "checkpoint";
+  reviews: string[];
+}
+
+export interface WorkflowPublishStep extends WorkflowStepCommon {
+  kind: "publish";
+  inputs?: string[];
+  visibility?: string;
+}
+
+export type WorkflowStep =
+  | WorkflowResearchStep
+  | WorkflowVerifyStep
+  | WorkflowOutputStep
+  | WorkflowQaGateStep
+  | WorkflowCheckpointStep
+  | WorkflowPublishStep;
+
+export type WorkflowOutputEntry =
+  | string
+  | { ref: string; visibility?: "public" | "private" | string };
+
+/** A graph workflow definition. */
+export interface WorkflowDefinition {
+  name: string;
+  /** The server sets the version on save. */
+  version?: number;
+  description?: string;
+  inputs?: Record<string, WorkflowInputDef>;
+  modules?: Record<string, { description?: string; default?: boolean }>;
+  steps: Record<string, WorkflowStep>;
+  outputs: WorkflowOutputEntry[];
+  catalogue?: Record<string, any>;
+  /** Your own JSON object. The server keeps it and returns it as it is. */
+  client_data?: Record<string, any>;
+}
+
+/**
+ * One compile issue. It is an item of `errors` and `warnings` of `definitions.validate()`,
+ * and of `details.errors` of a refused save (422 `workflow_definition.invalid`).
+ * `path` is for example `["steps", "R1", "query"]`.
+ */
+export interface WorkflowIssue {
+  severity?: "error" | "warning";
+  code: string;
+  message: string;
+  step?: string;
+  path?: Array<string | number>;
+  field?: string;
+}
+
+/** The fields every graph workflow call adds when it fails. */
+export interface WorkflowApiError {
+  success: false;
+  error: string;
+  /** For example `workflow_definition.version_conflict`. */
+  code?: string;
+  httpStatus?: number;
+  fields?: Array<{ field: string; message: string; code?: string }>;
+  /** Extra data. A refused save has `errors` and `warnings`. A version conflict has `latest_version`. */
+  details?: {
+    errors?: WorkflowIssue[];
+    warnings?: WorkflowIssue[];
+    latest_version?: number | null;
+    [key: string]: any;
+  };
+}
+
+export type WorkflowApiResult<T> =
+  | ({ success: true } & T)
+  | WorkflowApiError;
+
+export interface WorkflowDefinitionListOptions {
+  /** `graph` (the default) or `template`. The API returns only the older template list when `kind` is missing, so the SDK sends `graph` unless you pass another value. */
+  kind?: "template" | "graph";
+  scope?: "valyu" | "org" | "all";
+  q?: string;
+  /** Cuts the template list only. With `kind: "graph"`, the API returns all graph rows and `next_cursor` is always null. */
+  limit?: number;
+  cursor?: string;
+}
+
+export interface WorkflowDefinitionGetOptions {
+  version?: number;
+  /** An organisation id, an organisation slug, or `valyu` for a shipped definition. */
+  ownerOrg?: string;
+}
+
+export interface WorkflowDefinitionSaveOptions {
+  /** Fails with 409 `workflow_definition.version_conflict` when it is not the latest version. */
+  baseVersion?: number;
+  /** Editor positions: `{ stepId: { x, y } }`. */
+  layout?: Record<string, { x: number; y: number }>;
+}
+
+export interface WorkflowForkOptions {
+  ownerOrg: string;
+  name: string;
+  version: number;
+  /** The name of the copy. The default is the source name (or `<name>-copy` for a shipped one). */
+  newName?: string;
+}
+
+export interface WorkflowShareOptions {
+  orgs: string[];
+  forkable?: boolean;
+}
+
+export interface WorkflowMcpCredential {
+  type: "bearer" | "header";
+  token?: string;
+  headers?: Record<string, string>;
+  /** Needed for a shared definition: it must match the address in the definition. */
+  url?: string;
+}
+
+export interface WorkflowRunOptions {
+  /** The name of the definition. It can be `<owner>/<name>`. */
+  workflow: string;
+  version?: number;
+  ownerOrg?: string;
+  /**
+   * Input values by name. A file input takes `{ filename, mediaType, data, context? }`
+   * (base64 data URL) or `{ upload_id, context? }` from `workflows.uploads.sign()`.
+   */
+  inputs?: Record<string, any>;
+  modules?: Record<string, boolean>;
+  tier?: WorkflowRunTier;
+  /** The label of the run. */
+  name?: string;
+  /** Needed when a shared definition can make reports public. */
+  allowPublish?: boolean;
+  /** Needed when a step uses paid Ultrasearch. */
+  allowUltrasearch?: boolean;
+  /** Credentials by MCP server id. */
+  mcpCredentials?: Record<string, WorkflowMcpCredential>;
+  webhookUrl?: string;
+  /** Sent as the `Idempotency-Key` header. */
+  idempotencyKey?: string;
+}
+
+export interface WorkflowRunListOptions {
+  limit?: number;
+  cursor?: string;
+  status?: WorkflowRunStatus;
+  /** Only runs of this definition name. */
+  workflow?: string;
+  /** Search in run names. */
+  q?: string;
+}
+
+export interface WorkflowRetryOptions {
+  steps?: string[];
+  /** Per for-each step: the keys of the failed items to run again. */
+  items?: Record<string, string[]>;
+}
+
+export interface WorkflowCheckpointApproveOptions {
+  /** The `revision` from the checkpoint read. */
+  revision: number;
+  outputs?: Array<{ base: string; reportMarkdown?: string; uploadId?: string }>;
+  context?: Array<{ name: string; text?: string; uploadId?: string }>;
+  /** Edited lists of data outputs. `base` is `<step>.output_data`, or the `ref` of the checkpoint read, unchanged. `versionRef` comes from the checkpoint read. */
+  data?: Array<{ base: string; versionRef: string; rows: any[] }>;
+  note?: string;
+}
+
+export interface WorkflowLayoutOptions {
+  /** Editor positions: `{ stepId: { x, y } }`. */
+  layout: Record<string, { x: number; y: number }>;
+  /** The version to change. The default is the latest. */
+  version?: number;
+}
+
+export interface WorkflowWaitOptions {
+  /** The wait ends after this time and returns the last response. Default 3600000 (one hour). */
+  timeoutMs?: number;
+  /** Time between two reads. Default 5000. */
+  intervalMs?: number;
+  /** Stop when the run waits at a checkpoint. Default true. */
+  stopAtCheckpoint?: boolean;
+}
+
+export interface WorkflowUploadOptions {
+  data: Buffer | Uint8Array;
+  filename: string;
+  mediaType: string;
+}
+
+export interface WorkflowUploadSignOptions {
+  filename: string;
+  mediaType: string;
+  size: number;
+}
+
+/** The cost view of a run. It gives USD and credits (the credit fields are absent on an older server). */
+export interface WorkflowRunCost {
+  children_usd: number;
+  workflow_charge: { label: string; usd: number; credits?: number; provisional?: boolean };
+  edits?: { label: string; usd: number };
+  total_usd: number;
+  children_credits?: number;
+  total_credits?: number;
+}
+
+export interface WorkflowRunStepView {
+  id: string;
+  kind: string | null;
+  status: WorkflowStepStatus;
+  task_id: string | null;
+  version: number | null;
+  attempts: number;
+  cost_usd?: number;
+  items?: { total: number; done: number; running: number; failed: number; skipped: number };
+  warnings: any[];
+  error?: { code: string; message: string };
+  [key: string]: any;
+}
+
+export interface WorkflowRunSummary {
+  run_id: string;
+  name: string;
+  workflow: { name: string; version: number; owner_org?: string; owner_org_slug?: string };
+  status: WorkflowRunStatus;
+  reason: string | null;
+  tier: string;
+  created_at: string;
+  updated_at: string;
+  cost: WorkflowRunCost;
+}
+
+export interface WorkflowRun extends WorkflowRunSummary {
+  modules: Record<string, boolean>;
+  steps: WorkflowRunStepView[];
+  /** Each checkpoint that waits for you. Read it with `getCheckpoint`, then send `approveCheckpoint` with its `revision`. */
+  pending_checkpoints: Array<{ id: string; revision: number }>;
+  confirmed_checkpoints: Array<Record<string, any>>;
+  /** Present when the run is `completed`. */
+  outputs?: Array<Record<string, any>>;
+  [key: string]: any;
+}
+
+/** The estimate gives credits (`min`, `max`) and USD (`usd.min`, `usd.max`; absent on an older server). */
+export interface WorkflowEstimate {
+  currency: string;
+  min: number;
+  max: number;
+  usd?: { min: number; max: number };
+  /** True while the prices are provisional. */
+  stub: boolean;
+  note: string;
+  for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; note: string }>;
+}
