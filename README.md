@@ -283,6 +283,7 @@ const definition: WorkflowDefinition = {
   inputs: { company: { type: "string", max_length: 120 } },
   steps: {
     R1: { kind: "research", mode: "fast", query: "Profile {{inputs.company}}: business, owners, risks." },
+    V1: { kind: "verify", tier: "fast", inputs: ["R1.report"] }, // the verify tier is set here, not per run
     C1: { kind: "checkpoint", reviews: ["R1.report"] },
     F1: { kind: "output", type: "docx", program: "agent",
           instructions: "A one-page brief. Plain tone.", inputs: ["C1.R1.report"] },
@@ -300,11 +301,11 @@ if (check.success) for (const i of check.errors) console.log(i.code, i.step, i.p
 const saved = await wf.definitions.save(definition);
 
 // 3. Estimate (free). `inputs` can be partial. The estimate gives credits (`min`, `max`) and USD (`usd.min`, `usd.max`). It is provisional.
-const est = await wf.runs.estimate({ workflow: "company-brief", inputs: { company: "Acme" }, tier: "fast" });
+const est = await wf.runs.estimate({ workflow: "company-brief", inputs: { company: "Acme" } });
 
 // 4. Start a run. This reserves spend. A repeat with the same key gives the same run.
 const run = await wf.runs.start({
-  workflow: "company-brief", inputs: { company: "Acme" }, tier: "fast",
+  workflow: "company-brief", inputs: { company: "Acme" },
   idempotencyKey: "company-brief-acme-1",
 });
 if (!run.success) throw new Error(run.error);

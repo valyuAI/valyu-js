@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.4
+
+- Workflows: the verify tier is set on each verify step in the workflow, not per run. The `tier` option of `workflows.runs.start` and `workflows.runs.estimate` is deprecated. It is still accepted, the SDK logs a warning once and does not send it.
+
 ## 2.12.3
 
 - New graph workflows API. `workflows.definitions` has `list`, `get`, `versions`, `validate`, `save`, `setLayout`, `fork`, `share`, `delete` and `programs`. `workflows.runs` has `start`, `estimate`, `get`, `wait` (poll until the run ends or waits at a checkpoint), `list`, `cancel`, `retry`, `stepData`, `stepReport`, `stepItems`, `getCheckpoint`, `approveCheckpoint` and `downloadOutput`. `workflows.uploads.sign` signs an upload URL for a large file input, and `workflows.uploads.upload` signs and sends the bytes. A failed call returns `{ success: false, error, code, httpStatus, fields, details }`. The `error` text holds the error code and each issue with its code, step and path, for example `ref_old_form (step F1, path steps.F1.inputs.0)`.

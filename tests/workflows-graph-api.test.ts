@@ -174,14 +174,14 @@ describe("workflows.runs", () => {
     const { valyu, post } = makeClient({ run_id: "wfr_1" });
     await valyu.workflows.runs.start({
       workflow: "demo", ownerOrg: "org-a", inputs: { brand: "Acme" }, modules: { pricing: true },
-      tier: "heavy", name: "Acme run", allowPublish: true, allowUltrasearch: true,
+      name: "Acme run", allowPublish: true, allowUltrasearch: true,
       mcpCredentials: { crm: { type: "bearer", token: "t" } }, webhookUrl: "https://example.com/h",
       idempotencyKey: "key-12345678",
     });
     expect(post.mock.calls[0][0]).toBe(`${BASE}/workflows/runs`);
     expect(post.mock.calls[0][1]).toEqual({
       workflow: "demo", owner_org: "org-a", inputs: { brand: "Acme" }, modules: { pricing: true },
-      tier: "heavy", name: "Acme run", allow_publish: true, allow_ultrasearch: true,
+      name: "Acme run", allow_publish: true, allow_ultrasearch: true,
       mcp_credentials: { crm: { type: "bearer", token: "t" } }, webhook_url: "https://example.com/h",
     });
     expect(post.mock.calls[0][2].headers["Idempotency-Key"]).toBe("key-12345678");
@@ -189,10 +189,22 @@ describe("workflows.runs", () => {
 
   it("sends the same body to estimate, without an idempotency header", async () => {
     const { valyu, post } = makeClient({ estimate: {} });
-    await valyu.workflows.runs.estimate({ workflow: "demo", tier: "fast" });
+    await valyu.workflows.runs.estimate({ workflow: "demo" });
     expect(post.mock.calls[0][0]).toBe(`${BASE}/workflows/runs/estimate`);
-    expect(post.mock.calls[0][1]).toEqual({ workflow: "demo", tier: "fast" });
+    expect(post.mock.calls[0][1]).toEqual({ workflow: "demo" });
     expect(post.mock.calls[0][2].headers["Idempotency-Key"]).toBeUndefined();
+  });
+
+  it("warns once about the deprecated run tier and does not send it", async () => {
+    const { valyu, post } = makeClient({ run_id: "wfr_1" });
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    await valyu.workflows.runs.start({ workflow: "demo", tier: "fast" });
+    await valyu.workflows.runs.estimate({ workflow: "demo", tier: "heavy" });
+    expect(post.mock.calls[0][1]).toEqual({ workflow: "demo" });
+    expect(post.mock.calls[1][1]).toEqual({ workflow: "demo" });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("set on each verify step");
+    warn.mockRestore();
   });
 
   it("lists, reads, cancels and retries", async () => {
