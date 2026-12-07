@@ -356,3 +356,48 @@ describe("workflows.schedules", () => {
     expect([l.code, l.details]).toEqual(["workflow_schedule.limit_reached", { limit: 20 }]);
   });
 });
+
+describe("audit fixes", () => {
+  it("sends per-item decisions on approveCheckpoint in snake_case", async () => {
+    const { valyu, post } = makeClient({});
+    await valyu.workflows.runs.approveCheckpoint("wfr_1", "C1", {
+      revision: 2,
+      items: { approveAll: true, decisions: [{ step: "R", key: "a", decision: "edit", base: "t@1", reportMarkdown: "x", data: { k: 1 } }, { step: "R", key: "b", decision: "drop" }] },
+      note: "n",
+    });
+    expect(post.mock.calls[0][0]).toBe(`${BASE}/workflows/runs/wfr_1/checkpoints/C1/confirm`);
+    expect(post.mock.calls[0][1]).toEqual({
+      revision: 2,
+      items: { approve_all: true, decisions: [{ step: "R", key: "a", decision: "edit", base: "t@1", report_markdown: "x", data: { k: 1 } }, { step: "R", key: "b", decision: "drop" }] },
+      note: "n",
+    });
+    await valyu.workflows.runs.approveCheckpoint("wfr_1", "C1", { revision: 0 });
+    expect(post.mock.calls[1][1]).toEqual({ revision: 0 });
+  });
+
+  it("sends dismissed suggestions with setLayout, and leaves it out when unset", async () => {
+    const { valyu, put } = makeClient({});
+    await valyu.workflows.definitions.setLayout("demo", { layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
+    expect(put.mock.calls[0][1]).toEqual({ layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
+    await valyu.workflows.definitions.setLayout("demo", { layout: {}, dismissed: {} });
+    expect(put.mock.calls[1][1]).toEqual({ layout: {}, dismissed: {} });
+    await valyu.workflows.definitions.setLayout("demo", { layout: {} });
+    expect(put.mock.calls[2][1]).toEqual({ layout: {} });
+  });
+
+  it("types a list input, a for_each over it, previous_run and a checkpoint read", async () => {
+    const def: import("../src/index").WorkflowDefinition = {
+      name: "d",
+      inputs: { companies: { type: "list", item: { type: "string", max_length: 100 }, max_items: 20 } },
+      steps: {
+        R: { kind: "research", query: "x {{item.value}}", for_each: { from: "inputs.companies" }, previous_run: [{ step: "R", output: "report" }] },
+      },
+      outputs: ["R.report"],
+    };
+    const { valyu, get } = makeClient({ id: "C1", status: "waiting", revision: 1, warnings: [], reviewed: [], data: [], item_steps: [{ step: "R", counts: { total: 1, done: 1, running: 0, failed: 0, skipped: 0 }, items: [] }] });
+    const r = await valyu.workflows.runs.getCheckpoint("wfr_1", "C1");
+    expect(def.steps.R).toBeDefined();
+    if (r.success) expect(r.item_steps?.[0].step).toBe("R");
+    expect(get).toHaveBeenCalled();
+  });
+});

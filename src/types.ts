@@ -1829,13 +1829,23 @@ export type WorkflowOutputType =
   | "json"
   | "md";
 
-/** An input of a definition. A `string` input needs `max_length`. */
+/** The type of one item of a `list` input. A text or enum item is its own key; an object item has 1 to 10 fields. */
+export type WorkflowListItem =
+  | { type: "string"; max_length: number }
+  | { type: "enum"; values: string[] }
+  | { type: "object"; fields: Record<string, { type: "string"; max_length: number } | { type: "number" }> };
+
+/**
+ * An input of a definition. A `string` input needs `max_length`. A `list` input needs `item` and `max_items` (at most 100):
+ * a for-each step reads it with `for_each.from` set to `inputs.<name>`. `ui` holds hints for an editor.
+ */
 export type WorkflowInputDef =
-  | { type: "string"; max_length: number; required?: boolean; description?: string }
-  | { type: "number"; min?: number; max?: number; required?: boolean; description?: string }
-  | { type: "date"; required?: boolean; description?: string }
-  | { type: "enum"; values: string[]; default?: string; required?: boolean; description?: string }
-  | { type: "file"; accept?: string[]; required?: boolean; description?: string };
+  | { type: "string"; max_length: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "number"; min?: number; max?: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "date"; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "enum"; values: string[]; default?: string; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "list"; item: WorkflowListItem; max_items: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "file"; accept?: string[]; required?: boolean; description?: string; ui?: Record<string, any> };
 
 /**
  * A binding of a research step. `from` is `<step>.report`, `<step>.output_data`,
@@ -1851,11 +1861,26 @@ export interface WorkflowBinding {
   optional?: boolean;
 }
 
+/**
+ * An entry of `previous_run` on a research step: an output of the latest completed run of the same definition
+ * (same organisation), resolved when the run starts. With no earlier run the step runs and its brief says so,
+ * unless `required` is true (then the run does not start).
+ */
+export interface WorkflowPreviousRun {
+  /** A research step of this definition. */
+  step: string;
+  /** `report` (the default) or `output_data` (the step needs an `output_schema`). */
+  output?: "report" | "output_data";
+  carry?: "cited" | "all" | "none";
+  max_sources?: number;
+  required?: boolean;
+}
+
 export interface WorkflowForEach {
-  /** `<step>.output_data` of a research step that has an `output_schema`. */
+  /** `<step>.output_data` of a research step that has an `output_schema`, or `inputs.<name>` for a `list` input. */
   from: string;
-  /** Property names joined with `.` that lead to the list. The list needs `maxItems`. */
-  path: string;
+  /** Property names joined with `.` that lead to the list. The list needs `maxItems`. Required for a step source; leave it out for `inputs.<name>`. */
+  path?: string;
   key?: string;
   on_item_failure?: "continue" | "fail_step";
 }
@@ -1924,6 +1949,8 @@ export interface WorkflowResearchStep extends WorkflowStepCommon {
   output_schema?: Record<string, any>;
   list_check?: boolean | { name_field: string; evidence_field?: string };
   for_each?: WorkflowForEach;
+  /** Outputs of the latest completed run of this definition (1 to 10 entries). */
+  previous_run?: WorkflowPreviousRun[];
 }
 
 export interface WorkflowVerifyStep extends WorkflowStepCommon {
@@ -2121,6 +2148,11 @@ export interface WorkflowCheckpointApproveOptions {
   context?: Array<{ name: string; text?: string; uploadId?: string }>;
   /** Edited lists of data outputs. `base` is `<step>.output_data`, or the `ref` of the checkpoint read, unchanged. `versionRef` comes from the checkpoint read. */
   data?: Array<{ base: string; versionRef: string; rows: any[] }>;
+  /**
+   * Per-item review, only for a checkpoint that reviews a for-each step (`getCheckpoint` has `item_steps`).
+   * `approveAll` approves every done item that has no decision of its own in `decisions`.
+   */
+  items?: { approveAll?: boolean; decisions?: WorkflowItemDecision[] };
   note?: string;
 }
 
@@ -2129,6 +2161,70 @@ export interface WorkflowLayoutOptions {
   layout: Record<string, { x: number; y: number }>;
   /** The version to change. The default is the latest. */
   version?: number;
+  /**
+   * The suggestions that you dismissed (a newer server): `{ "<step>:<code>": "<inputs_key>" }` from `suggestions`.
+   * It replaces the saved set; `{}` clears it. Leave it out to keep the saved set.
+   */
+  dismissed?: Record<string, string>;
+}
+
+/**
+ * An entry of `suggestions` in a validate or save answer (a newer server). It is advice and never blocks a save or a run.
+ * Use `inputs_key` as the value in `dismissed`. `fix` says how to add a verify step.
+ */
+export interface WorkflowSuggestion {
+  code: string;
+  step: string;
+  shape: string;
+  message: string;
+  inputs_key: string;
+  fix?: Record<string, any>;
+}
+
+/** One item of a for-each step in a checkpoint read. */
+export interface WorkflowCheckpointItem {
+  key: string;
+  status: string;
+  reviewable: boolean;
+  version_ref: string | null;
+  report_url: string | null;
+  data_url: string | null;
+  output_data: any;
+  /** What the reviewer decided at this checkpoint (after confirm). */
+  decision: "approved" | "edited" | "dropped" | null;
+  error: any;
+}
+
+/** A for-each step that a checkpoint reviews: decide its items one by one with `approveCheckpoint({ items })`. */
+export interface WorkflowCheckpointItemStep {
+  step: string;
+  counts: { total: number; done: number; running: number; failed: number; skipped: number };
+  items: WorkflowCheckpointItem[];
+}
+
+/** The answer of `runs.getCheckpoint`. */
+export interface WorkflowCheckpoint {
+  id: string;
+  status: string;
+  /** Send it back in `approveCheckpoint`. */
+  revision: number;
+  warnings: any[];
+  reviewed: any[];
+  data: any[];
+  /** Only when the checkpoint reviews a for-each step. */
+  item_steps?: WorkflowCheckpointItemStep[];
+  [key: string]: any;
+}
+
+/** One decision about one item of a for-each step. For `edit`, `base` is the `version_ref` of the item that you read. */
+export interface WorkflowItemDecision {
+  step: string;
+  key: string;
+  decision: "approve" | "drop" | "edit";
+  base?: string;
+  reportMarkdown?: string;
+  /** The whole new data object of the item. */
+  data?: any;
 }
 
 export interface WorkflowWaitOptions {
@@ -2170,6 +2266,7 @@ export interface WorkflowRunStepView {
   version: number | null;
   attempts: number;
   cost_usd?: number;
+  cost_credits?: number;
   items?: { total: number; done: number; running: number; failed: number; skipped: number };
   warnings: any[];
   error?: { code: string; message: string };
@@ -2293,6 +2390,8 @@ export interface WorkflowRunSummary {
 }
 
 export interface WorkflowRun extends WorkflowRunSummary {
+  /** The run that a `previous_run` binding read, when the definition uses one. */
+  previous_run_id?: string;
   modules: Record<string, boolean>;
   steps: WorkflowRunStepView[];
   /** Each checkpoint that waits for you. Read it with `getCheckpoint`, then send `approveCheckpoint` with its `revision`. */
@@ -2312,5 +2411,6 @@ export interface WorkflowEstimate {
   /** True while the prices are provisional. */
   stub: boolean;
   note: string;
-  for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; note: string }>;
+  /** One row for each for-each step. `min` counts one item and `max` counts all `max_items`. */
+  for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; usd?: { min: number; max: number }; note: string }>;
 }

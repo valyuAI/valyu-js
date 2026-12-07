@@ -12,6 +12,8 @@ import type {
   WorkflowRunListOptions,
   WorkflowRunOptions,
   WorkflowRunSummary,
+  WorkflowSuggestion,
+  WorkflowCheckpoint,
   WorkflowSchedule,
   WorkflowScheduleCreateOptions,
   WorkflowScheduleListOptions,
@@ -840,8 +842,8 @@ export class Valyu {
       list: (options?: WorkflowDefinitionListOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       get: (name: string, options?: WorkflowDefinitionGetOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       versions: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ versions: any[] }>>;
-      validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null }>>;
-      /** Save the next version of a name. A refused save has `code` `workflow_definition.invalid`; `error` and `details.errors` list each issue with its code, step and path. */
+      validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null; suggestions?: WorkflowSuggestion[] }>>;
+      /** Save the next version of a name. A newer server also gives `suggestions` (advice to add a verify step; it never blocks a save). A refused save has `code` `workflow_definition.invalid`; `error` and `details.errors` list each issue with its code, step and path. */
       save: (definition: WorkflowDefinition, options?: WorkflowDefinitionSaveOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       /** Change the editor positions of steps. It does not change the compile digest. */
       setLayout: (name: string, options: WorkflowLayoutOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
@@ -867,7 +869,7 @@ export class Valyu {
       stepData: (runId: string, stepId: string, options?: { item?: string }) => Promise<WorkflowApiResult<{ data: any }>>;
       stepReport: (runId: string, stepId: string, options?: { item?: string; version?: number }) => Promise<WorkflowApiResult<Record<string, any>>>;
       stepItems: (runId: string, stepId: string, options?: { limit?: number; cursor?: string }) => Promise<WorkflowApiResult<{ items: any[]; total: number; next_cursor: string | null }>>;
-      getCheckpoint: (runId: string, checkpointId: string) => Promise<WorkflowApiResult<Record<string, any>>>;
+      getCheckpoint: (runId: string, checkpointId: string) => Promise<WorkflowApiResult<WorkflowCheckpoint>>;
       approveCheckpoint: (runId: string, checkpointId: string, options: WorkflowCheckpointApproveOptions) => Promise<WorkflowApiResult<WorkflowRun & { versions: any; warnings: any[] }>>;
       /** Download the file that an output step built. */
       downloadOutput: (runId: string, stepId: string) => Promise<WorkflowApiResult<{ data: Buffer; contentType: string | null; filename: string | null }>>;
@@ -998,7 +1000,7 @@ export class Valyu {
         versions: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg } }),
         validate: (definition) => this._wf("POST", "/workflows/validate", { body: { definition } }),
         save: (definition, o = {}) => this._wf("POST", "/workflows", { body: { definition, ...(o.baseVersion !== undefined ? { base_version: o.baseVersion } : {}), ...(o.layout !== undefined ? { layout: o.layout } : {}) } }),
-        setLayout: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}) } }),
+        setLayout: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}), ...(o.dismissed !== undefined ? { dismissed: o.dismissed } : {}) } }),
         fork: (o) => this._wf("POST", "/workflows", { body: { forked_from: { owner_org: o.ownerOrg, name: o.name, version: o.version }, ...(o.newName !== undefined ? { name: o.newName } : {}) } }),
         share: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/sharing`, { body: { orgs: o.orgs, ...(o.forkable !== undefined ? { forkable: o.forkable } : {}) } }),
         delete: (name) => this._wf("DELETE", `/workflows/${encodeURIComponent(name)}`),
@@ -3849,6 +3851,23 @@ export class Valyu {
     if (o.data) {
       body.data = o.data.map((x) => ({ base: x.base, version_ref: x.versionRef, rows: x.rows }));
     }
+    if (o.items) {
+      body.items = {
+        ...(o.items.approveAll !== undefined ? { approve_all: o.items.approveAll } : {}),
+        ...(o.items.decisions
+          ? {
+              decisions: o.items.decisions.map((x) => ({
+                step: x.step,
+                key: x.key,
+                decision: x.decision,
+                ...(x.base !== undefined ? { base: x.base } : {}),
+                ...(x.reportMarkdown !== undefined ? { report_markdown: x.reportMarkdown } : {}),
+                ...(x.data !== undefined ? { data: x.data } : {}),
+              })),
+            }
+          : {}),
+      };
+    }
     if (o.note !== undefined) body.note = o.note;
     return body;
   }
@@ -4116,6 +4135,13 @@ export type {
   WorkflowRunStepView,
   WorkflowRunSummary,
   WorkflowRunTrigger,
+  WorkflowSuggestion,
+  WorkflowCheckpoint,
+  WorkflowCheckpointItem,
+  WorkflowCheckpointItemStep,
+  WorkflowItemDecision,
+  WorkflowPreviousRun,
+  WorkflowListItem,
   WorkflowSchedule,
   WorkflowScheduleCreateOptions,
   WorkflowScheduleListOptions,

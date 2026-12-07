@@ -2,6 +2,9 @@
 
 ## 2.12.4
 
+- `runs.approveCheckpoint()` takes `items` for per-item review of a for-each step: `{ approveAll, decisions }` (approve, drop or edit each item). `runs.getCheckpoint()` has a type, `WorkflowCheckpoint`, with `item_steps`: each item has `key`, `status` and `decision`.
+- Types: the `list` input type (`WorkflowListItem`, with `item` and `max_items`) and `ui` on inputs; `WorkflowForEach.path` is optional, and `from` can be `inputs.<name>`; `previous_run` on a research step (`WorkflowPreviousRun`); `WorkflowRun.previous_run_id`; `cost_credits` on a run step; `usd` in the rows of `WorkflowEstimate.for_each`.
+- `definitions.setLayout()` takes `dismissed` (the suggestions that you dismissed). Validate and save answers can have `suggestions` (`WorkflowSuggestion`, a newer server).
 - New `workflows.schedules`: `create`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `runNow` and `preview`. A schedule runs a saved workflow version with fixed inputs on a cadence (a fixed form or cron) in a time zone. A schedule takes no `tier`, no webhook URL and no upload in `inputs`. New exported types `WorkflowSchedule`, `WorkflowScheduleCreateOptions`, `WorkflowScheduleUpdateOptions`, `WorkflowScheduleListOptions`, `WorkflowScheduleTrigger`, `WorkflowCadence`, `WorkflowScheduleStatus`, `WorkflowMissedPolicy` and `WorkflowRunTrigger`. `WorkflowRunSummary` has the optional `trigger`.
 - Workflows: the verify tier is set on each verify step in the workflow, not per run. The `tier` option of `workflows.runs.start` and `workflows.runs.estimate` is deprecated. It is still accepted, the SDK logs a warning once and does not send it.
 
