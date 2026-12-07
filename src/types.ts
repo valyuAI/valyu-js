@@ -2463,7 +2463,8 @@ export interface WorkflowRunSummary {
   workflow: { name: string; version: number; owner_org?: string; owner_org_slug?: string };
   status: WorkflowRunStatus;
   reason: string | null;
-  tier: string;
+  /** @deprecated No longer returned; the tier is set on each verify step. */
+  tier?: string;
   /** What started the run: a person or an API call (`manual`), or a schedule. */
   trigger?: WorkflowRunTrigger;
   created_at: string;
