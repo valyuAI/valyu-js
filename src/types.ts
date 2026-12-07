@@ -2176,6 +2176,107 @@ export interface WorkflowRunStepView {
   [key: string]: any;
 }
 
+/** The `trigger` of a run. A scheduled run has `schedule_id` and, unless it came from run-now, `slot` (the planned fire time). */
+export interface WorkflowRunTrigger {
+  kind: "manual" | "schedule";
+  schedule_id?: string;
+  slot?: string;
+}
+
+export type WorkflowScheduleStatus = "active" | "paused" | "paused_failures" | "paused_credits" | "paused_definition";
+export type WorkflowMissedPolicy = "skip" | "run_once";
+
+/** Weekday names of a weekly cadence. */
+export type WorkflowWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+
+/** When a schedule fires, in the time zone of its trigger. At least 1 hour between two fires. */
+export type WorkflowCadence =
+  | { every: "day"; at: string }
+  | { every: "week"; at: string; weekday: WorkflowWeekday }
+  | { every: "month" | "quarter"; at: string; day_of_month: number }
+  | { cron: string };
+
+/** What starts a run: a cadence in an IANA time zone, or `manual` (run-now only). */
+export type WorkflowScheduleTrigger =
+  | { kind: "schedule"; cadence: WorkflowCadence; timezone: string }
+  | { kind: "manual" };
+
+/**
+ * Options of `workflows.schedules.create`. A schedule takes no `tier` (set it on each verify step),
+ * no webhook URL and no upload in `inputs`.
+ */
+export interface WorkflowScheduleCreateOptions {
+  /** The name of a saved definition. It can be `<owner>/<name>`. */
+  workflow: string;
+  trigger: WorkflowScheduleTrigger;
+  /** Pin a version. Without it, the schedule pins the latest. */
+  version?: number;
+  ownerOrg?: string;
+  name?: string;
+  /** Fixed input values for each run. At most 10,000 bytes. */
+  inputs?: Record<string, any>;
+  modules?: Record<string, boolean>;
+  /** The name of each run. `{date}` becomes the date of the slot. */
+  runName?: string;
+  /** Needed when a shared definition can make reports public. */
+  allowPublish?: boolean;
+  /** Needed when a step uses paid Ultrasearch. */
+  allowUltrasearch?: boolean;
+  /** `skip` (the default) drops a fire that is more than 1 hour late; `run_once` runs it. */
+  missedPolicy?: WorkflowMissedPolicy;
+  /** `false` creates the schedule paused. */
+  enabled?: boolean;
+}
+
+/** Options of `workflows.schedules.update`. Only the fields that you give change. */
+export interface WorkflowScheduleUpdateOptions {
+  name?: string;
+  version?: number;
+  inputs?: Record<string, any>;
+  trigger?: WorkflowScheduleTrigger;
+  modules?: Record<string, boolean>;
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  missedPolicy?: WorkflowMissedPolicy;
+}
+
+export interface WorkflowScheduleListOptions {
+  status?: WorkflowScheduleStatus;
+  workflow?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/** A schedule, as the API returns it. */
+export interface WorkflowSchedule {
+  id: string;
+  name?: string;
+  workflow: { name: string; version: number; owner_org: string | null };
+  inputs: Record<string, any>;
+  options: Record<string, any>;
+  trigger: WorkflowScheduleTrigger;
+  status: WorkflowScheduleStatus;
+  /** Why the schedule is not active. */
+  pause_reason?: string;
+  missed_policy: WorkflowMissedPolicy;
+  next_run_at: string | null;
+  last_fire_at: string | null;
+  last_outcome: string | null;
+  last_error: string | null;
+  /** The 5 newest runs. `source` is `schedule` or `manual` (run-now). */
+  last_runs: { run_id: string; slot: string; source: "schedule" | "manual" }[];
+  consecutive_failures: number;
+  consecutive_skips: number;
+  needs_allow_publish: boolean;
+  needs_allow_ultrasearch: boolean;
+  /** The next 5 fire times (create, get, update, pause and resume). */
+  next_fires?: string[];
+  created_at: string;
+  updated_at: string;
+  [key: string]: any;
+}
+
 export interface WorkflowRunSummary {
   run_id: string;
   name: string;
@@ -2184,6 +2285,8 @@ export interface WorkflowRunSummary {
   reason: string | null;
   /** @deprecated No longer returned; the tier is set on each verify step. */
   tier?: string;
+  /** What started the run: a person or an API call (`manual`), or a schedule. */
+  trigger?: WorkflowRunTrigger;
   created_at: string;
   updated_at: string;
   cost: WorkflowRunCost;

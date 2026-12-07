@@ -2,6 +2,7 @@
 
 ## 2.12.4
 
+- New `workflows.schedules`: `create`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `runNow` and `preview`. A schedule runs a saved workflow version with fixed inputs on a cadence (a fixed form or cron) in a time zone. A schedule takes no `tier`, no webhook URL and no upload in `inputs`. New exported types `WorkflowSchedule`, `WorkflowScheduleCreateOptions`, `WorkflowScheduleUpdateOptions`, `WorkflowScheduleListOptions`, `WorkflowScheduleTrigger`, `WorkflowCadence`, `WorkflowScheduleStatus`, `WorkflowMissedPolicy` and `WorkflowRunTrigger`. `WorkflowRunSummary` has the optional `trigger`.
 - Workflows: the verify tier is set on each verify step in the workflow, not per run. The `tier` option of `workflows.runs.start` and `workflows.runs.estimate` is deprecated. It is still accepted, the SDK logs a warning once and does not send it.
 
 ## 2.12.3

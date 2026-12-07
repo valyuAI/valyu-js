@@ -333,6 +333,23 @@ if (state.success && state.status === "completed") {
 
 A definition can hold `client_data`, a JSON object of your own, at most 16,384 bytes. The server keeps it and returns it as it is, on save, get and fork.
 
+To run a saved workflow on a schedule, create a schedule. It pins one version and uses fixed inputs. A schedule takes no `tier` (set it on each verify step), no webhook URL and no upload in `inputs`. If the workflow needs `allowPublish` or `allowUltrasearch`, send it at create. A scheduled run has `trigger` with `kind: "schedule"`, `schedule_id` and `slot`.
+
+```ts
+const trigger = { kind: "schedule", cadence: { every: "week", weekday: "mon", at: "09:00" }, timezone: "Europe/London" } as const;
+const preview = await wf.schedules.preview({ trigger });   // preview.next_fires: the next 5 fire times, nothing saved
+
+const sched = await wf.schedules.create({ workflow: "company-brief", trigger, inputs: { company: "Acme" }, runName: "Acme brief {date}" });
+if (!sched.success) throw new Error(sched.error);          // sched.id, sched.next_run_at
+
+await wf.schedules.runNow(sched.id);                       // one run now; the timing does not change
+await wf.schedules.pause(sched.id);                        // pause, then resume
+await wf.schedules.resume(sched.id);
+await wf.schedules.update(sched.id, { trigger: { ...trigger, timezone: "UTC" } });
+await wf.schedules.list({ status: "active" });
+await wf.schedules.delete(sched.id);
+```
+
 Every call returns `{ success: true, ...body }` or `{ success: false, error, code, httpStatus, fields, details }`. A failed call does not throw. The `error` text holds the error code and each issue with its `step` and `path`. Run statuses are `queued`, `running`, `awaiting_input`, `completed`, `failed` and `cancelled`. Prices are provisional and can change.
 
 #### Task templates (deprecated)
