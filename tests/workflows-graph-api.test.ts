@@ -442,3 +442,39 @@ describe("workflows.schedules webhooks", () => {
     expect(p.schedule_id).toBe("wfs_1");
   });
 });
+
+describe("workflow loops", () => {
+  const loopDef: import("../src/index").WorkflowDefinition = {
+    name: "suppliers",
+    steps: { search: { kind: "research", query: "x", output_schema: { type: "object" } } as any },
+    loops: {
+      find: {
+        steps: ["search"],
+        max_rounds: 4,
+        until: { ref: "search.output_data", path: "suppliers", count_gte: 10 },
+        carry: { search: { previous: "search.output_data" } },
+        on_max_rounds: "fail",
+      },
+    },
+    outputs: ["find.search.output_data"],
+  };
+
+  it("sends loops as written", async () => {
+    const { valyu, post } = makeClient({ ok: true });
+    await valyu.workflows.definitions.validate(loopDef);
+    expect(JSON.stringify(post.mock.calls[0][1])).toContain(JSON.stringify(loopDef.loops));
+  });
+
+  it("types a run read with loops, loop and skip_reason", async () => {
+    const run: import("../src/index").WorkflowRun = {
+      steps: [
+        { id: "search__r2", kind: "research", status: "skipped", task_id: null, version: null, attempts: 0, warnings: [], skip_reason: "loop_condition_met", loop: { id: "find", step: "search", round: 2, of: 4 } },
+      ],
+      loops: [{ id: "find", steps: ["search"], max_rounds: 4, rounds_run: 1, stop: "condition_met", value: 12, until: { step: "search__r1", path: "suppliers", count_gte: 10 } }],
+    } as any;
+    const { valyu } = makeClient(run);
+    const r: any = await valyu.workflows.runs.get("wfr_1");
+    expect(r.loops[0].stop).toBe("condition_met");
+    expect(r.steps[0].skip_reason).toBe("loop_condition_met");
+  });
+});
