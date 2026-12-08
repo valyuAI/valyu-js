@@ -401,3 +401,44 @@ describe("audit fixes", () => {
     expect(get).toHaveBeenCalled();
   });
 });
+
+describe("workflows.schedules webhooks", () => {
+  const trigger = { kind: "schedule", cadence: { every: "day", at: "09:00" }, timezone: "UTC" } as const;
+  const S = `${BASE}/workflows/schedules`;
+
+  it("sends webhook_url on create and returns the secret", async () => {
+    const { valyu, post } = makeClient({ id: "wfs_1", webhook_secret: "whsec_x" });
+    const r: any = await valyu.workflows.schedules.create({ workflow: "w", trigger, webhookUrl: "https://example.com/hook" });
+    expect(post.mock.calls[0][0]).toBe(S);
+    expect(post.mock.calls[0][1]).toEqual({ workflow: "w", trigger, webhook_url: "https://example.com/hook" });
+    expect(r.webhook_secret).toBe("whsec_x");
+    await valyu.workflows.schedules.create({ workflow: "w", trigger });
+    expect(post.mock.calls[1][1]).toEqual({ workflow: "w", trigger });
+  });
+
+  it("sets, removes and keeps the URL on update", async () => {
+    const { valyu, patch } = makeClient({});
+    await valyu.workflows.schedules.update("wfs_1", { webhookUrl: "https://example.com/new" });
+    await valyu.workflows.schedules.update("wfs_1", { webhookUrl: null });
+    await valyu.workflows.schedules.update("wfs_1", { name: "n" });
+    expect(patch.mock.calls[0][1]).toEqual({ webhook_url: "https://example.com/new" });
+    expect(patch.mock.calls[1][1]).toEqual({ webhook_url: null });
+    expect(patch.mock.calls[2][1]).toEqual({ name: "n" });
+  });
+
+  it("maps a too long URL refusal to the field", async () => {
+    const { valyu, post } = makeClient();
+    post.mockRejectedValue({ message: "x", response: { status: 400, data: { error: "x", code: "workflow_schedule.invalid", fields: [{ field: "webhook_url", message: "must be at most 2000 characters" }] } } });
+    const r: any = await valyu.workflows.schedules.create({ workflow: "w", trigger, webhookUrl: "https://example.com/" + "a".repeat(2000) });
+    expect(r.code).toBe("workflow_schedule.invalid");
+    expect(r.error).toContain("field webhook_url: must be at most 2000 characters");
+  });
+
+  it("types the webhook payload with schedule_id", () => {
+    const p: import("../src/index").WorkflowRunWebhookPayload = {
+      event: "workflow_run.completed", run_id: "wfr_1", workflow: { name: "w", version: 1 }, status: "completed", reason: null,
+      created_at: "t", updated_at: "t", cost: { children_usd: 0, workflow_charge: { label: "x", usd: 0 }, total_usd: 0 }, schedule_id: "wfs_1",
+    };
+    expect(p.schedule_id).toBe("wfs_1");
+  });
+});

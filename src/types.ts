@@ -2280,6 +2280,29 @@ export interface WorkflowRunTrigger {
   slot?: string;
 }
 
+/**
+ * The body of a run webhook. `event` is `workflow_run.awaiting_input`, `.completed`, `.failed` or `.cancelled`.
+ * `schedule_id` is set only for a run that a schedule started. The request is signed in the `X-Webhook-Signature`
+ * header (over `{timestamp}.{body}`, with `X-Webhook-Timestamp`) with the `webhook_secret` of the run,
+ * or of the schedule for a scheduled run.
+ */
+export interface WorkflowRunWebhookPayload {
+  event: string;
+  run_id: string;
+  workflow: { name: string; version: number; owner_org?: string };
+  status: WorkflowRunStatus;
+  reason: string | null;
+  as_of?: any;
+  created_at: string;
+  updated_at: string;
+  cost: WorkflowRunCost;
+  schedule_id?: string;
+  /** `workflow_run.awaiting_input` */
+  checkpoints?: any[];
+  /** `workflow_run.failed`: the `step`, `code` and `message` of each failed step. */
+  errors?: Array<{ step: string; code: string; message: string }>;
+}
+
 export type WorkflowScheduleStatus = "active" | "paused" | "paused_failures" | "paused_credits" | "paused_definition";
 export type WorkflowMissedPolicy = "skip" | "run_once";
 
@@ -2299,8 +2322,8 @@ export type WorkflowScheduleTrigger =
   | { kind: "manual" };
 
 /**
- * Options of `workflows.schedules.create`. A schedule takes no `tier` (set it on each verify step),
- * no webhook URL and no upload in `inputs`.
+ * Options of `workflows.schedules.create`. A schedule takes no `tier` (set it on each verify step)
+ * and no upload in `inputs`.
  */
 export interface WorkflowScheduleCreateOptions {
   /** The name of a saved definition. It can be `<owner>/<name>`. */
@@ -2323,6 +2346,11 @@ export interface WorkflowScheduleCreateOptions {
   missedPolicy?: WorkflowMissedPolicy;
   /** `false` creates the schedule paused. */
   enabled?: boolean;
+  /**
+   * An HTTPS URL (at most 2000 characters) for the run webhooks of each run that the schedule starts.
+   * The answer has `webhook_secret` once. Each webhook is signed with that secret.
+   */
+  webhookUrl?: string;
 }
 
 /** Options of `workflows.schedules.update`. Only the fields that you give change. */
@@ -2336,6 +2364,12 @@ export interface WorkflowScheduleUpdateOptions {
   allowPublish?: boolean;
   allowUltrasearch?: boolean;
   missedPolicy?: WorkflowMissedPolicy;
+  /**
+   * A new URL: the answer has a new `webhook_secret` once (runs that start later use it; a run that
+   * already started keeps its old secret). The same URL again changes nothing and gives no secret.
+   * `null` removes the URL. Leave it out to keep it.
+   */
+  webhookUrl?: string | null;
 }
 
 export interface WorkflowScheduleListOptions {
@@ -2369,6 +2403,8 @@ export interface WorkflowSchedule {
   needs_allow_ultrasearch: boolean;
   /** The next 5 fire times (create, get, update, pause and resume). */
   next_fires?: string[];
+  /** Only in the answer of a create, or of an update with a new `webhookUrl`. Shown once: keep it. A read or a list never has it. */
+  webhook_secret?: string;
   created_at: string;
   updated_at: string;
   [key: string]: any;

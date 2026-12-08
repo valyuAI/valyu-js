@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.5
+
+- Workflow schedules: `workflows.schedules.create()` and `update()` take `webhookUrl`. Each run that the schedule starts sends its webhooks to that URL, signed with the secret of the schedule. The create, and an update with a new URL, return `webhook_secret` once. `webhookUrl: null` on update removes the URL; leaving it out keeps it. A read or a list never shows the secret. New type `WorkflowRunWebhookPayload`; the payload of a scheduled run has `schedule_id`.
+
 ## 2.12.4
 
 - `runs.approveCheckpoint()` takes `items` for per-item review of a for-each step: `{ approveAll, decisions }` (approve, drop or edit each item). `runs.getCheckpoint()` has a type, `WorkflowCheckpoint`, with `item_steps`: each item has `key`, `status` and `decision`.

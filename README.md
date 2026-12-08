@@ -333,7 +333,7 @@ if (state.success && state.status === "completed") {
 
 A definition can hold `client_data`, a JSON object of your own, at most 16,384 bytes. The server keeps it and returns it as it is, on save, get and fork.
 
-To run a saved workflow on a schedule, create a schedule. It pins one version and uses fixed inputs. A schedule takes no `tier` (set it on each verify step), no webhook URL and no upload in `inputs`. If the workflow needs `allowPublish` or `allowUltrasearch`, send it at create. A scheduled run has `trigger` with `kind: "schedule"`, `schedule_id` and `slot`.
+To run a saved workflow on a schedule, create a schedule. It pins one version and uses fixed inputs. A schedule takes no `tier` (set it on each verify step) and no upload in `inputs`. If the workflow needs `allowPublish` or `allowUltrasearch`, send it at create. A scheduled run has `trigger` with `kind: "schedule"`, `schedule_id` and `slot`. With `webhookUrl`, each scheduled run sends its webhooks (the payload has `schedule_id`), signed with the secret of the schedule.
 
 ```ts
 const trigger = { kind: "schedule", cadence: { every: "week", weekday: "mon", at: "09:00" }, timezone: "Europe/London" } as const;
@@ -342,6 +342,7 @@ const preview = await wf.schedules.preview({ trigger });   // preview.next_fires
 const sched = await wf.schedules.create({ workflow: "company-brief", trigger, inputs: { company: "Acme" }, runName: "Acme brief {date}" });
 if (!sched.success) throw new Error(sched.error);          // sched.id, sched.next_run_at
 
+await wf.schedules.update(sched.id, { webhookUrl: "https://example.com/hook" }); // run webhooks; the answer has webhook_secret once
 await wf.schedules.runNow(sched.id);                       // one run now; the timing does not change
 await wf.schedules.pause(sched.id);                        // pause, then resume
 await wf.schedules.resume(sched.id);

@@ -101,7 +101,7 @@ import {
   ResponseWarning,
 } from "./types";
 
-const SDK_VERSION = "2.12.4";
+const SDK_VERSION = "2.12.5";
 
 // The run-level `tier` option is deprecated. Warn once per process.
 let workflowRunTierWarned = false;
@@ -3812,7 +3812,7 @@ export class Valyu {
     return body;
   }
 
-  /** The body of a schedule create or update. Only the fields that are set. There is no `tier` and no `webhook_url`. */
+  /** The body of a schedule create or update. Only the fields that are set. There is no `tier`. `webhookUrl: null` is sent as null. */
   private _wfScheduleBody(o: WorkflowScheduleCreateOptions | WorkflowScheduleUpdateOptions): Record<string, any> {
     const c = o as Partial<WorkflowScheduleCreateOptions> & WorkflowScheduleUpdateOptions;
     const body: Record<string, any> = {};
@@ -3823,6 +3823,7 @@ export class Valyu {
     if (c.inputs !== undefined) body.inputs = c.inputs;
     if (c.trigger !== undefined) body.trigger = c.trigger;
     if (c.enabled !== undefined) body.enabled = c.enabled;
+    if (c.webhookUrl !== undefined) body.webhook_url = c.webhookUrl; // null removes the URL
     if (c.modules !== undefined) body.modules = c.modules;
     if (c.runName !== undefined) body.run_name = c.runName;
     if (c.allowPublish !== undefined) body.allow_publish = c.allowPublish;
@@ -4135,6 +4136,7 @@ export type {
   WorkflowRunStepView,
   WorkflowRunSummary,
   WorkflowRunTrigger,
+  WorkflowRunWebhookPayload,
   WorkflowSuggestion,
   WorkflowCheckpoint,
   WorkflowCheckpointItem,
