@@ -101,7 +101,7 @@ import {
   ResponseWarning,
 } from "./types";
 
-const SDK_VERSION = "2.12.5";
+const SDK_VERSION = "2.12.6";
 
 // The run-level `tier` option is deprecated. Warn once per process.
 let workflowRunTierWarned = false;

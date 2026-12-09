@@ -1827,7 +1827,8 @@ export type WorkflowOutputType =
   | "pptx"
   | "html"
   | "json"
-  | "md";
+  | "md"
+  | "pdf";
 
 /** The type of one item of a `list` input. A text or enum item is its own key; an object item has 1 to 10 fields. */
 export type WorkflowListItem =
@@ -1966,7 +1967,7 @@ export interface WorkflowOutputStep extends WorkflowStepCommon {
   /** `fixed:<name>@<version>` or `agent`. */
   program: string;
   inputs?: string[];
-  /** Required for the `agent` program. */
+  /** Required for the `agent` program, except for type `pdf` (optional: a request for a summary gives a short PDF). */
   instructions?: string;
   /** Program `agent` only. For a `<step>.research_data` input: `"all"` or table names. Keyed by the ref. */
   tables?: Record<string, "all" | string[]>;
@@ -2018,10 +2019,15 @@ export interface WorkflowLoopUntil {
   outputs?: Array<{ ref: string; visibility?: "public" | "private" | string }>;
 }
 
-/** Gives a body step, in rounds 2 and later, the data of the round before as a JSON file. */
+/**
+ * Gives a body step, in rounds 2 and later, what the round before made. Round 1 gets nothing.
+ * `previous` is one ref, or a list of 1 to 3 refs with no repeat. A ref is `<step>.output_data`
+ * (data, a JSON file), `<step>.report` (the report of a research body step) or
+ * `<verify step>.findings` (what a verify step found, a JSON file with `corrections` and
+ * `open_questions`). The verify step can be your own or the one that `until.verify` adds: `<loop>_until.findings`.
+ */
 export interface WorkflowLoopCarry {
-  /** `<step>.output_data` */
-  previous: string;
+  previous: string | string[];
 }
 
 /** A group of 1 to 5 steps that repeats up to `max_rounds` times (2 to 5) and stops early when `until` holds. */

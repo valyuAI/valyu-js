@@ -465,6 +465,30 @@ describe("workflow loops", () => {
     expect(JSON.stringify(post.mock.calls[0][1])).toContain(JSON.stringify(loopDef.loops));
   });
 
+  it("sends a verify loop with list carry and a pdf output step as written", async () => {
+    const def: import("../src/index").WorkflowDefinition = {
+      name: "market",
+      steps: {
+        market: { kind: "research", query: "x" },
+        note: { kind: "output", type: "pdf", program: "agent", inputs: ["loop1.market.report"] },
+      },
+      loops: {
+        loop1: {
+          steps: ["market"],
+          max_rounds: 4,
+          until: { verify: { ref: "market.report", tier: "standard" } },
+          carry: { market: { previous: ["market.report", "loop1_until.findings"] } },
+        },
+      },
+      outputs: ["note.file"],
+    };
+    const { valyu, post } = makeClient({ ok: true });
+    await valyu.workflows.definitions.validate(def);
+    const sent = JSON.stringify(post.mock.calls[post.mock.calls.length - 1][1]);
+    expect(sent).toContain('"previous":["market.report","loop1_until.findings"]');
+    expect(sent).toContain('"type":"pdf"');
+  });
+
   it("types a run read with loops, loop and skip_reason", async () => {
     const run: import("../src/index").WorkflowRun = {
       steps: [
