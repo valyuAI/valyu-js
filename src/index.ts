@@ -94,7 +94,7 @@ import {
   ResponseWarning,
 } from "./types";
 
-const SDK_VERSION = "2.12.3";
+const SDK_VERSION = "2.12.4";
 
 const ANSWER_DEPRECATION_MESSAGE =
   "Valyu.answer() is deprecated and stops working on 2026-12-17. Use DeepResearch with mode: 'instant' (valyu.deepresearch.create({ query, mode: 'instant' })) or search(). Migration guide: https://docs.valyu.ai/api-reference/endpoint/answer#migrate-from-answer";
@@ -1137,6 +1137,7 @@ export class Valyu {
    * @param options.responseLength - Response content length: "short"/"medium"/"large"/"max" or integer character count
    * @param options.fastMode - Fast mode for quicker but shorter results (default: false)
    * @param options.urlOnly - Returns shortened snippets (default: false)
+   * @param options.highlights - Return verbatim highlight passages (`highlights` and `highlight_scores` on each result) instead of `content`. Pass `true` for the API defaults, or `{ maxCharacters, query }`. `maxCharacters` is the total highlight characters per result (integer 500 to 25000, API default 3000). `query` picks passages with a different question than the search query (max 1000 characters). Cannot be combined with `fastMode` or `urlOnly`. Sent only when true or an object
    * @returns Promise resolving to search results
    */
   async search(
@@ -1222,6 +1223,43 @@ export class Valyu {
           total_deduction_dollars: 0.0,
           total_characters: 0,
         };
+      }
+
+      // Validate highlights config
+      if (
+        options.highlights !== undefined &&
+        typeof options.highlights === "object" &&
+        options.highlights !== null
+      ) {
+        const { maxCharacters, query: highlightsQuery } = options.highlights;
+        let highlightsError: string | undefined;
+        if (
+          maxCharacters !== undefined &&
+          (!Number.isInteger(maxCharacters) ||
+            maxCharacters < 500 ||
+            maxCharacters > 25000)
+        ) {
+          highlightsError =
+            "highlights.maxCharacters must be an integer between 500 and 25000";
+        } else if (
+          highlightsQuery !== undefined &&
+          (typeof highlightsQuery !== "string" || highlightsQuery.length > 1000)
+        ) {
+          highlightsError =
+            "highlights.query must be a string of at most 1000 characters";
+        }
+        if (highlightsError) {
+          return {
+            success: false,
+            error: highlightsError,
+            tx_id: null,
+            query,
+            results: [],
+            results_by_source: { web: 0, proprietary: 0 },
+            total_deduction_dollars: 0.0,
+            total_characters: 0,
+          };
+        }
       }
 
       // Validate includedSources format
@@ -1374,6 +1412,22 @@ export class Valyu {
 
       if (options.instructions !== undefined) {
         payload.instructions = options.instructions;
+      }
+
+      if (options.highlights === true) {
+        payload.highlights = true;
+      } else if (
+        typeof options.highlights === "object" &&
+        options.highlights !== null
+      ) {
+        const highlights: Record<string, any> = {};
+        if (options.highlights.maxCharacters !== undefined) {
+          highlights.max_characters = options.highlights.maxCharacters;
+        }
+        if (options.highlights.query !== undefined) {
+          highlights.query = options.highlights.query;
+        }
+        payload.highlights = highlights;
       }
 
       const response = await this.withRateLimitRetry(() =>
@@ -3875,6 +3929,7 @@ export type {
   FeedbackSentiment,
   FeedbackResponse,
   SearchOptions,
+  HighlightsConfig,
   CountryCode,
   ResponseLength,
   ContentsOptions,

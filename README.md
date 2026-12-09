@@ -70,8 +70,34 @@ const response = await valyu.search("CRISPR gene therapy clinical trials 2026", 
 | `category` | `string` | - | Deprecated. Use `instructions` instead |
 | `scopePolicy` | `string` | `"advisory"` | `"strict"` searches exactly the datasets in `includedSources`; the response then carries `source_scope` |
 | `hlsCoverage` | `string` | `"hls"` | `"increased_coverage"` blends Wiley HLS with open-access biomedical literature |
+| `highlights` | `boolean \| { maxCharacters?: number; query?: string }` | - | Return verbatim highlight passages instead of `content`. Cannot be combined with `fastMode` or `urlOnly` |
 
 </details>
+
+#### Highlights
+
+Return the passages that best match the query, verbatim and in page order, instead of the full page `content`. Each result carries `highlights` and `highlight_scores` (0-1, same order) and has no `content` field.
+
+```typescript
+// Default: up to 3000 highlight characters per result
+const response = await valyu.search("CRISPR gene therapy clinical trials 2026", {
+  highlights: true,
+});
+
+// Choose the total size, and pick passages with a different question
+const tuned = await valyu.search("CRISPR gene therapy clinical trials 2026", {
+  highlights: {
+    maxCharacters: 8000,                        // 500 to 25000 per result
+    query: "which trials reported adverse events?",
+  },
+});
+
+for (const result of tuned.results) {
+  result.highlights?.forEach((passage, i) =>
+    console.log(result.highlight_scores?.[i], passage)
+  );
+}
+```
 
 ### Contents
 
