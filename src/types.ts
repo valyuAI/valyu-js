@@ -1984,6 +1984,8 @@ export interface WorkflowDefinition {
   inputs?: Record<string, WorkflowInputDef>;
   modules?: Record<string, { description?: string; default?: boolean }>;
   steps: Record<string, WorkflowStep>;
+  /** Monitor trigger blocks (1 to 5): a match of the monitor starts a run. Turn them on with `workflows.activations`. */
+  triggers?: Record<string, WorkflowTriggerBlock>;
   outputs: WorkflowOutputEntry[];
   catalogue?: Record<string, any>;
   /** Your own JSON object. The server keeps it and returns it as it is. */
@@ -2205,4 +2207,151 @@ export interface WorkflowEstimate {
   stub: boolean;
   note: string;
   for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; note: string }>;
+}
+
+// ---------------------------------------------------------------------------
+// Workflow monitor triggers (activations)
+// ---------------------------------------------------------------------------
+
+/** A monitor trigger block of a definition. It says what a monitor watches for. The API builds the extract schema from the workflow inputs. */
+export interface WorkflowTriggerBlock {
+  kind: "monitor";
+  /** Display only. */
+  label?: string;
+  /** 1 to 2,000 characters of fixed text. */
+  query: string;
+  /** For example `arxiv`, `pubmed`, `biorxiv`, `ap`, `clinicaltrials`. Without it, every source the organisation can use. */
+  sources?: string[];
+}
+
+export type WorkflowActivationStatus =
+  | "off"
+  | "active"
+  | "paused_failures"
+  | "paused_credits"
+  | "paused_definition"
+  | "paused_conflict";
+
+export type WorkflowActivationEventStatus =
+  | "started"
+  | "failed_missing_input"
+  | "capped"
+  | "held"
+  | "dropped"
+  | "duplicate"
+  | "failed_to_start"
+  | "skipped_credits"
+  | "skipped_off";
+
+/** The monitor trigger of one workflow. */
+export interface WorkflowActivation {
+  id: string;
+  workflow: { name: string; version: number; owner_org: string | null };
+  /** True only when `status` is `active`. */
+  enabled: boolean;
+  status: WorkflowActivationStatus;
+  pause_reason?: string;
+  daily_cap: number | null;
+  options: Record<string, any>;
+  blocks: { id: string; label?: string; query?: string; sources?: string[] | null }[];
+  /** Counts for the current UTC day. */
+  today: { day: string; events: number; started: number; failed_missing_input: number; capped: number; runs_counted_by_cap: number };
+  last_runs: { run_id: string; alert_id: string; at: string }[];
+  warnings: { code: string; message: string }[];
+  needs_allow_publish?: boolean;
+  needs_allow_ultrasearch?: boolean;
+  /** Create only: the provisional price range of one run. */
+  estimate?: Record<string, any>;
+  /** After a version move: the blocks that were added, removed, changed or kept. */
+  diff?: WorkflowBlockDiff;
+  monitor_warnings?: { code: string; block: string; message: string }[];
+  /** Shown once, when `webhook_url` is set or changed. */
+  webhook_secret?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowBlockDiff {
+  from_version: number;
+  to_version: number;
+  unchanged: string[];
+  changed: { id: string; changes: ("query" | "sources" | "schema")[] }[];
+  added: string[];
+  removed: string[];
+  schema_changed: boolean;
+}
+
+/** One match of a monitor and what the trigger did with it. */
+export interface WorkflowActivationEvent {
+  alert_id: string;
+  block_id: string;
+  status: WorkflowActivationEventStatus;
+  /** The run, when one started. */
+  run_id: string | null;
+  /** For `duplicate`: the run of the block that matched the item first. */
+  merged_into: string | null;
+  missing_inputs: string[];
+  reason: string | null;
+  /** The matched item. It has no text. */
+  item: { title?: string; url?: string; source?: string; published_at?: string };
+  test: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowActivationCreateOptions {
+  /** The version to pin. Without it, the newest. */
+  version?: number;
+  /** `false` saves the trigger off. The default is `true`. */
+  enabled?: boolean;
+  /** The most runs for each UTC day (1 to 10,000). Without it, no cap. */
+  dailyCap?: number;
+  modules?: Record<string, boolean>;
+  /** The name of each run. Use `{date}` (YYYY-MM-DD), `{time}` (HH:MM) and `{title}` (the matched item). All times are UTC. */
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  /** An HTTPS URL for the run webhooks. The answer then has `webhook_secret`, shown once. */
+  webhookUrl?: string;
+}
+
+export interface WorkflowActivationUpdateOptions {
+  /** Move to this version. */
+  version?: number;
+  /** A number sets the cap. `null` clears it. */
+  dailyCap?: number | null;
+  modules?: Record<string, boolean>;
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  /** `null` removes the URL. */
+  webhookUrl?: string | null;
+  /** The owner of the workflow, when it is not your organisation. */
+  ownerOrg?: string;
+}
+
+export interface WorkflowActivationEventsOptions {
+  status?: WorkflowActivationEventStatus;
+  limit?: number;
+  cursor?: string;
+  ownerOrg?: string;
+}
+
+export interface WorkflowActivationTestOptions {
+  /** Must be `true`. A test run is a real, paid run. The API refuses the call without it. */
+  confirm: true;
+  /** One value for each input, as a monitor would read them from a match. */
+  sample: Record<string, any>;
+  /** A trigger block id. Without it, the first block. */
+  block?: string;
+  /** 8 to 128 printable characters. A repeat with the same key returns the same run. */
+  idempotencyKey?: string;
+  ownerOrg?: string;
+}
+
+export interface WorkflowTriggerPreviewOptions {
+  definition?: WorkflowDefinition;
+  /** A saved definition. */
+  name?: string;
+  version?: number;
 }

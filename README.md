@@ -334,6 +334,23 @@ A definition can hold `client_data`, a JSON object of your own, at most 16,384 b
 
 Every call returns `{ success: true, ...body }` or `{ success: false, error, code, httpStatus, fields, details }`. A failed call does not throw. The `error` text holds the error code and each issue with its `step` and `path`. Run statuses are `queued`, `running`, `awaiting_input`, `completed`, `failed` and `cancelled`. Prices are provisional and can change.
 
+#### Monitor triggers
+
+A definition can hold `triggers`: monitor blocks that start a run for each match. Save a version, then turn the trigger on with `workflows.activations`. A workflow has a schedule or a trigger, never both. Monitor triggers need a subscription plan and an API key with no budget cap.
+
+```typescript
+definition.triggers = {
+  new_paper: { kind: "monitor", query: "in vivo CRISPR base editing delivery", sources: ["arxiv", "pubmed"] },
+};
+await wf.definitions.save(definition);
+await wf.activations.previewTriggers({ name: "company-brief" });                       // free
+await wf.activations.create("company-brief", { dailyCap: 20, runName: "Paper {title} {date}" }); // on
+await wf.activations.test("company-brief", { sample: { company: "Acme" }, confirm: true });      // one real, paid run
+await wf.activations.events("company-brief", { status: "started" });                    // matches of the last 14 days
+await wf.activations.update("company-brief", { dailyCap: null });                       // clear the cap
+await wf.activations.off("company-brief");                                              // also: on, diff, get, list, delete
+```
+
 #### Task templates (deprecated)
 
 The task template methods below keep working. Use the graph workflows above.
