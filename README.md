@@ -332,6 +332,80 @@ if (state.success && state.status === "completed") {
 
 A definition can hold `client_data`, a JSON object of your own, at most 16,384 bytes. The server keeps it and returns it as it is, on save, get and fork.
 
+A loop repeats a group of steps, at most 5 times, and stops early when a plain test on the data holds. Steps after the loop read the last round that ran as `<loop>.<step>.<output>`. `carry` gives each round what the round before made.
+
+```ts
+const definition = {
+  name: "suppliers",
+  inputs: { part: { type: "string" } },
+  steps: {
+    search: {
+      kind: "research",
+      query: "Find suppliers of {{inputs.part}}. The attached file lists the suppliers found so far. Add only new ones and return the merged list.",
+      output_schema: { type: "object", properties: { suppliers: {
+        type: "array", maxItems: 30, items: { type: "object", properties: { name: { type: "string" } } } } } },
+    },
+    summary: { kind: "research", query: "Summarise the suppliers.", inputs: [{ from: "find_suppliers.search.output_data" }] },
+  },
+  loops: {
+    find_suppliers: {
+      steps: ["search"],
+      max_rounds: 4,
+      until: { ref: "search.output_data", path: "suppliers", count_gte: 10 },
+      carry: { search: { previous: "search.output_data" } },
+    },
+  },
+  outputs: ["summary.report"],
+};
+```
+
+`carry[step].previous` is one ref or a list of 1 to 3 refs with no repeat. A ref is `<step>.output_data` (data, a JSON file), `<step>.report` (the report of a research body step) or `<verify step>.findings` (what a verify step found, a JSON file with `corrections` and `open_questions`). To make a report better in each round, stop on a verify step and carry the report and its findings. Tell the step in its `query` what to do with the carried items. Round 1 gets nothing.
+
+```ts
+const definition: WorkflowDefinition = {
+  name: "market",
+  inputs: { topic: { type: "string" } },
+  steps: {
+    market: {
+      kind: "research",
+      query: "Size the market for {{inputs.topic}}. If a report and a findings file are attached, this is a repeat round. Correct each issue in the findings file with the source it names, and keep what the verify step confirmed.",
+    },
+    note: { kind: "output", type: "pdf", program: "agent", inputs: ["loop1.market.report"] },
+  },
+  loops: {
+    loop1: {
+      steps: ["market"],
+      max_rounds: 4,
+      until: { verify: { ref: "market.report", tier: "standard" } },
+      carry: { market: { previous: ["market.report", "loop1_until.findings"] } },
+    },
+  },
+  outputs: ["note.file"],
+};
+```
+
+A `pdf` output step (`program: "agent"`) lays out the bound reports as a PDF. It needs at least one report input, and `instructions` is optional (a request for a summary gives a short PDF). The file is `<step>.file`.
+
+A run read has `loops` (`rounds_run`, `stop`, `value`). Each copy of a body step has `loop` (`id`, `step`, `round`, `of`), and a round that did not run has `status: "skipped"` and `skip_reason: "loop_condition_met"`.
+
+To run a saved workflow on a schedule, create a schedule. It pins one version and uses fixed inputs. A schedule takes no `tier` and no upload in `inputs`. If the workflow needs `allowPublish` or `allowUltrasearch`, send it at create. A scheduled run has `trigger` with `kind: "schedule"`, `schedule_id` and `slot`. With `webhookUrl`, each scheduled run sends its webhooks (the payload has `schedule_id`), signed with the secret of the schedule.
+
+```ts
+const trigger = { kind: "schedule", cadence: { every: "week", weekday: "mon", at: "09:00" }, timezone: "Europe/London" } as const;
+const preview = await wf.schedules.preview({ trigger });   // preview.next_fires: the next 5 fire times, nothing saved
+
+const sched = await wf.schedules.create({ workflow: "company-brief", trigger, inputs: { company: "Acme" }, runName: "Acme brief {date}" });
+if (!sched.success) throw new Error(sched.error);          // sched.id, sched.next_run_at
+
+await wf.schedules.update(sched.id, { webhookUrl: "https://example.com/hook" }); // run webhooks; the answer has webhook_secret once
+await wf.schedules.runNow(sched.id);                       // one run now; the timing does not change
+await wf.schedules.pause(sched.id);                        // pause, then resume
+await wf.schedules.resume(sched.id);
+await wf.schedules.update(sched.id, { trigger: { ...trigger, timezone: "UTC" } });
+await wf.schedules.list({ status: "active" });
+await wf.schedules.delete(sched.id);
+```
+
 Every call returns `{ success: true, ...body }` or `{ success: false, error, code, httpStatus, fields, details }`. A failed call does not throw. The `error` text holds the error code and each issue with its `step` and `path`. Run statuses are `queued`, `running`, `awaiting_input`, `completed`, `failed` and `cancelled`. Prices are provisional and can change.
 
 #### Task templates (deprecated)

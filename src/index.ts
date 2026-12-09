@@ -12,6 +12,13 @@ import type {
   WorkflowRunListOptions,
   WorkflowRunOptions,
   WorkflowRunSummary,
+  WorkflowSuggestion,
+  WorkflowCheckpoint,
+  WorkflowSchedule,
+  WorkflowScheduleCreateOptions,
+  WorkflowScheduleListOptions,
+  WorkflowScheduleTrigger,
+  WorkflowScheduleUpdateOptions,
   WorkflowRetryOptions,
   WorkflowShareOptions,
   WorkflowUploadOptions,
@@ -94,7 +101,7 @@ import {
   ResponseWarning,
 } from "./types";
 
-const SDK_VERSION = "2.12.3";
+const SDK_VERSION = "2.12.4";
 
 const ANSWER_DEPRECATION_MESSAGE =
   "Valyu.answer() is deprecated and stops working on 2026-12-17. Use DeepResearch with mode: 'instant' (valyu.deepresearch.create({ query, mode: 'instant' })) or search(). Migration guide: https://docs.valyu.ai/api-reference/endpoint/answer#migrate-from-answer";
@@ -832,8 +839,8 @@ export class Valyu {
       list: (options?: WorkflowDefinitionListOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       get: (name: string, options?: WorkflowDefinitionGetOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       versions: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ versions: any[] }>>;
-      validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null }>>;
-      /** Save the next version of a name. A refused save has `code` `workflow_definition.invalid`; `error` and `details.errors` list each issue with its code, step and path. */
+      validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null; suggestions?: WorkflowSuggestion[] }>>;
+      /** Save the next version of a name. A newer server also gives `suggestions` (advice to add a verify step; it never blocks a save). A refused save has `code` `workflow_definition.invalid`; `error` and `details.errors` list each issue with its code, step and path. */
       save: (definition: WorkflowDefinition, options?: WorkflowDefinitionSaveOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       /** Change the editor positions of steps. It does not change the compile digest. */
       setLayout: (name: string, options: WorkflowLayoutOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
@@ -859,10 +866,27 @@ export class Valyu {
       stepData: (runId: string, stepId: string, options?: { item?: string }) => Promise<WorkflowApiResult<{ data: any }>>;
       stepReport: (runId: string, stepId: string, options?: { item?: string; version?: number }) => Promise<WorkflowApiResult<Record<string, any>>>;
       stepItems: (runId: string, stepId: string, options?: { limit?: number; cursor?: string }) => Promise<WorkflowApiResult<{ items: any[]; total: number; next_cursor: string | null }>>;
-      getCheckpoint: (runId: string, checkpointId: string) => Promise<WorkflowApiResult<Record<string, any>>>;
+      getCheckpoint: (runId: string, checkpointId: string) => Promise<WorkflowApiResult<WorkflowCheckpoint>>;
       approveCheckpoint: (runId: string, checkpointId: string, options: WorkflowCheckpointApproveOptions) => Promise<WorkflowApiResult<WorkflowRun & { versions: any; warnings: any[] }>>;
       /** Download the file that an output step built. */
       downloadOutput: (runId: string, stepId: string) => Promise<WorkflowApiResult<{ data: Buffer; contentType: string | null; filename: string | null }>>;
+    };
+    /** Schedules: run a saved workflow version with fixed inputs on a cadence. */
+    schedules: {
+      /** The next 5 fire times of a trigger. It saves nothing. */
+      preview: (options: { trigger: WorkflowScheduleTrigger }) => Promise<WorkflowApiResult<{ trigger: WorkflowScheduleTrigger; next_fires: string[] }>>;
+      /** Create a schedule. A step that needs `allowPublish` or `allowUltrasearch` needs the consent here. */
+      create: (options: WorkflowScheduleCreateOptions) => Promise<WorkflowApiResult<WorkflowSchedule>>;
+      /** List your schedules, newest first. Follow `next_cursor`. */
+      list: (options?: WorkflowScheduleListOptions) => Promise<WorkflowApiResult<{ schedules: WorkflowSchedule[]; next_cursor?: string }>>;
+      get: (scheduleId: string) => Promise<WorkflowApiResult<WorkflowSchedule>>;
+      update: (scheduleId: string, options: WorkflowScheduleUpdateOptions) => Promise<WorkflowApiResult<WorkflowSchedule>>;
+      pause: (scheduleId: string) => Promise<WorkflowApiResult<WorkflowSchedule>>;
+      /** Resume a paused schedule. The API checks the version, the inputs and the consents again. */
+      resume: (scheduleId: string) => Promise<WorkflowApiResult<WorkflowSchedule>>;
+      /** Start one run now. This reserves spend. The timing of the schedule does not change. */
+      runNow: (scheduleId: string, options?: { idempotencyKey?: string }) => Promise<WorkflowApiResult<{ run_id: string; schedule: WorkflowSchedule }>>;
+      delete: (scheduleId: string) => Promise<WorkflowApiResult<{ id: string; deleted: boolean }>>;
     };
     uploads: {
       /** Sign an upload URL for a large file input. */
@@ -973,7 +997,7 @@ export class Valyu {
         versions: (name, o = {}) => this._wf("GET", `/workflows/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg } }),
         validate: (definition) => this._wf("POST", "/workflows/validate", { body: { definition } }),
         save: (definition, o = {}) => this._wf("POST", "/workflows", { body: { definition, ...(o.baseVersion !== undefined ? { base_version: o.baseVersion } : {}), ...(o.layout !== undefined ? { layout: o.layout } : {}) } }),
-        setLayout: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}) } }),
+        setLayout: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}), ...(o.dismissed !== undefined ? { dismissed: o.dismissed } : {}) } }),
         fork: (o) => this._wf("POST", "/workflows", { body: { forked_from: { owner_org: o.ownerOrg, name: o.name, version: o.version }, ...(o.newName !== undefined ? { name: o.newName } : {}) } }),
         share: (name, o) => this._wf("PUT", `/workflows/${encodeURIComponent(name)}/sharing`, { body: { orgs: o.orgs, ...(o.forkable !== undefined ? { forkable: o.forkable } : {}) } }),
         delete: (name) => this._wf("DELETE", `/workflows/${encodeURIComponent(name)}`),
@@ -994,6 +1018,17 @@ export class Valyu {
         getCheckpoint: (runId, cid) => this._wf("GET", `/workflows/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(cid)}`),
         approveCheckpoint: (runId, cid, o) => this._wf("POST", `/workflows/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(cid)}/confirm`, { body: this._wfConfirmBody(o) }),
         downloadOutput: (runId, stepId) => this._wfDownload(`/workflows/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(stepId)}`),
+      },
+      schedules: {
+        preview: (o) => this._wf("POST", "/workflows/schedules/preview", { body: { trigger: o.trigger } }),
+        create: (o) => this._wf("POST", "/workflows/schedules", { body: this._wfScheduleBody(o) }),
+        list: (o = {}) => this._wf("GET", "/workflows/schedules", { query: { status: o.status, workflow: o.workflow, limit: o.limit, cursor: o.cursor } }),
+        get: (id) => this._wf("GET", `/workflows/schedules/${encodeURIComponent(id)}`),
+        update: (id, o) => this._wf("PATCH", `/workflows/schedules/${encodeURIComponent(id)}`, { body: this._wfScheduleBody(o) }),
+        pause: (id) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/pause`, { body: {} }),
+        resume: (id) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/resume`, { body: {} }),
+        runNow: (id, o = {}) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/run-now`, { body: {}, idempotencyKey: o.idempotencyKey }),
+        delete: (id) => this._wf("DELETE", `/workflows/schedules/${encodeURIComponent(id)}`),
       },
       uploads: {
         sign: (o) => this._wf("POST", "/workflows/uploads", { body: { filename: o.filename, media_type: o.mediaType, size: o.size } }),
@@ -3716,7 +3751,7 @@ export class Valyu {
 
   /** One call of the graph workflow API. Failures keep the code, status, fields and details of the API error. */
   private async _wf(
-    method: "GET" | "POST" | "PUT" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
     o: { query?: Record<string, any>; body?: any; idempotencyKey?: string; raw?: boolean } = {}
   ): Promise<any> {
@@ -3734,6 +3769,7 @@ export class Valyu {
       if (method === "GET") response = await this.client.get(url, cfg);
       else if (method === "DELETE") response = await this.client.delete(url, cfg);
       else if (method === "PUT") response = await this.client.put(url, o.body ?? {}, cfg);
+      else if (method === "PATCH") response = await this.client.patch(url, o.body ?? {}, cfg);
       else response = await this.client.post(url, o.body ?? {}, cfg);
       const data = response.data;
       if (data !== null && typeof data === "object" && !Array.isArray(data)) {
@@ -3770,6 +3806,26 @@ export class Valyu {
     return body;
   }
 
+  /** The body of a schedule create or update. Only the fields that are set. There is no `tier`. `webhookUrl: null` is sent as null. */
+  private _wfScheduleBody(o: WorkflowScheduleCreateOptions | WorkflowScheduleUpdateOptions): Record<string, any> {
+    const c = o as Partial<WorkflowScheduleCreateOptions> & WorkflowScheduleUpdateOptions;
+    const body: Record<string, any> = {};
+    if (c.workflow !== undefined) body.workflow = c.workflow;
+    if (c.version !== undefined) body.version = c.version;
+    if (c.ownerOrg !== undefined) body.owner_org = c.ownerOrg;
+    if (c.name !== undefined) body.name = c.name;
+    if (c.inputs !== undefined) body.inputs = c.inputs;
+    if (c.trigger !== undefined) body.trigger = c.trigger;
+    if (c.enabled !== undefined) body.enabled = c.enabled;
+    if (c.webhookUrl !== undefined) body.webhook_url = c.webhookUrl; // null removes the URL
+    if (c.modules !== undefined) body.modules = c.modules;
+    if (c.runName !== undefined) body.run_name = c.runName;
+    if (c.allowPublish !== undefined) body.allow_publish = c.allowPublish;
+    if (c.allowUltrasearch !== undefined) body.allow_ultrasearch = c.allowUltrasearch;
+    if (c.missedPolicy !== undefined) body.missed_policy = c.missedPolicy;
+    return body;
+  }
+
   /** The body of a checkpoint approval. */
   private _wfConfirmBody(o: WorkflowCheckpointApproveOptions): Record<string, any> {
     const body: Record<string, any> = { revision: o.revision };
@@ -3789,6 +3845,23 @@ export class Valyu {
     }
     if (o.data) {
       body.data = o.data.map((x) => ({ base: x.base, version_ref: x.versionRef, rows: x.rows }));
+    }
+    if (o.items) {
+      body.items = {
+        ...(o.items.approveAll !== undefined ? { approve_all: o.items.approveAll } : {}),
+        ...(o.items.decisions
+          ? {
+              decisions: o.items.decisions.map((x) => ({
+                step: x.step,
+                key: x.key,
+                decision: x.decision,
+                ...(x.base !== undefined ? { base: x.base } : {}),
+                ...(x.reportMarkdown !== undefined ? { report_markdown: x.reportMarkdown } : {}),
+                ...(x.data !== undefined ? { data: x.data } : {}),
+              })),
+            }
+          : {}),
+      };
     }
     if (o.note !== undefined) body.note = o.note;
     return body;
@@ -4038,6 +4111,11 @@ export type {
   WorkflowDefinitionSaveOptions,
   WorkflowEstimate,
   WorkflowForEach,
+  WorkflowLoop,
+  WorkflowLoopCarry,
+  WorkflowLoopUntil,
+  WorkflowRunLoopView,
+  WorkflowStepLoopMark,
   WorkflowForkOptions,
   WorkflowInputDef,
   WorkflowIssue,
@@ -4056,6 +4134,23 @@ export type {
   WorkflowRunOptions,
   WorkflowRunStepView,
   WorkflowRunSummary,
+  WorkflowRunTrigger,
+  WorkflowRunWebhookPayload,
+  WorkflowSuggestion,
+  WorkflowCheckpoint,
+  WorkflowCheckpointItem,
+  WorkflowCheckpointItemStep,
+  WorkflowItemDecision,
+  WorkflowPreviousRun,
+  WorkflowListItem,
+  WorkflowSchedule,
+  WorkflowScheduleCreateOptions,
+  WorkflowScheduleListOptions,
+  WorkflowScheduleStatus,
+  WorkflowScheduleTrigger,
+  WorkflowScheduleUpdateOptions,
+  WorkflowCadence,
+  WorkflowMissedPolicy,
   WorkflowRunTier,
   WorkflowShareOptions,
   WorkflowStep,

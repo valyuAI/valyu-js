@@ -12,8 +12,9 @@ function makeClient(data: any = { ok: true }) {
   const post = jest.fn().mockResolvedValue({ data });
   const put = jest.fn().mockResolvedValue({ data });
   const del = jest.fn().mockResolvedValue({ data });
-  (valyu as any).client = { get, post, put, delete: del };
-  return { valyu, get, post, put, del };
+  const patch = jest.fn().mockResolvedValue({ data });
+  (valyu as any).client = { get, post, put, patch, delete: del };
+  return { valyu, get, post, put, patch, del };
 }
 
 const BASE = "https://api.valyu.ai/v1";
@@ -267,5 +268,225 @@ describe("workflows.uploads", () => {
     await valyu.workflows.uploads.sign({ filename: "a.pdf", mediaType: "application/pdf", size: 10 });
     expect(post.mock.calls[0][0]).toBe(`${BASE}/workflows/uploads`);
     expect(post.mock.calls[0][1]).toEqual({ filename: "a.pdf", media_type: "application/pdf", size: 10 });
+  });
+});
+
+describe("workflows.schedules", () => {
+  const trigger = { kind: "schedule", cadence: { every: "day", at: "09:00" }, timezone: "Europe/London" } as const;
+  const S = `${BASE}/workflows/schedules`;
+
+  it("creates with snake_case fields and no tier or webhook", async () => {
+    const { valyu, post } = makeClient({ id: "wfs_1" });
+    const r = await valyu.workflows.schedules.create({
+      workflow: "deal-screen", trigger, version: 2, ownerOrg: "org-a", name: "Daily", inputs: { brand: "Acme" },
+      modules: { pricing: true }, runName: "Acme {date}", allowPublish: true, allowUltrasearch: true,
+      missedPolicy: "run_once", enabled: false,
+    });
+    expect(post.mock.calls[0][0]).toBe(S);
+    expect(post.mock.calls[0][1]).toEqual({
+      workflow: "deal-screen", version: 2, owner_org: "org-a", name: "Daily", inputs: { brand: "Acme" }, trigger, enabled: false,
+      modules: { pricing: true }, run_name: "Acme {date}", allow_publish: true, allow_ultrasearch: true, missed_policy: "run_once",
+    });
+    expect((r as any).id).toBe("wfs_1");
+  });
+
+  it("lists, reads and deletes", async () => {
+    const { valyu, get, del } = makeClient({ schedules: [] });
+    await valyu.workflows.schedules.list({ status: "active", workflow: "w", limit: 5, cursor: "c1" });
+    expect(get.mock.calls[0][0]).toBe(`${S}?status=active&workflow=w&limit=5&cursor=c1`);
+    await valyu.workflows.schedules.get("wfs_1");
+    expect(get.mock.calls[1][0]).toBe(`${S}/wfs_1`);
+    await valyu.workflows.schedules.delete("wfs_1");
+    expect(del.mock.calls[0][0]).toBe(`${S}/wfs_1`);
+  });
+
+  it("updates with PATCH and only the fields that are set", async () => {
+    const { valyu, patch } = makeClient({});
+    await valyu.workflows.schedules.update("wfs_1", { version: 3, trigger, allowPublish: true });
+    expect(patch.mock.calls[0][0]).toBe(`${S}/wfs_1`);
+    expect(patch.mock.calls[0][1]).toEqual({ version: 3, trigger, allow_publish: true });
+  });
+
+  it("pauses, resumes, runs now with an idempotency key, and previews", async () => {
+    const { valyu, post } = makeClient({});
+    await valyu.workflows.schedules.pause("wfs_1");
+    await valyu.workflows.schedules.resume("wfs_1");
+    await valyu.workflows.schedules.runNow("wfs_1", { idempotencyKey: "key-12345678" });
+    await valyu.workflows.schedules.runNow("wfs_1");
+    await valyu.workflows.schedules.preview({ trigger });
+    expect(post.mock.calls.map((c) => c[0])).toEqual([`${S}/wfs_1/pause`, `${S}/wfs_1/resume`, `${S}/wfs_1/run-now`, `${S}/wfs_1/run-now`, `${S}/preview`]);
+    expect(post.mock.calls[2][2].headers["Idempotency-Key"]).toBe("key-12345678");
+    expect(post.mock.calls[3][2].headers["Idempotency-Key"]).toBeUndefined();
+    expect(post.mock.calls[4][1]).toEqual({ trigger });
+  });
+
+  it("escapes the id in the path", async () => {
+    const { valyu, get } = makeClient({});
+    await valyu.workflows.schedules.get("a/b");
+    expect(get.mock.calls[0][0]).toBe(`${S}/a%2Fb`);
+  });
+
+  it("maps a refusal to code, status and fields", async () => {
+    const { valyu, post } = makeClient();
+    post.mockRejectedValue({
+      message: "x",
+      response: { status: 400, data: { error: "Invalid request: allow_ultrasearch", code: "workflow_schedule.invalid", fields: [{ field: "allow_ultrasearch", message: "needs consent" }] } },
+    });
+    const r: any = await valyu.workflows.schedules.create({ workflow: "w", trigger });
+    expect(r.success).toBe(false);
+    expect(r.code).toBe("workflow_schedule.invalid");
+    expect(r.httpStatus).toBe(400);
+    expect(r.error).toContain("field allow_ultrasearch: needs consent");
+    post.mockRejectedValue({ message: "x", response: { status: 409, data: { error: "x", code: "workflow_schedule.monitor_conflict" } } });
+    expect(((await valyu.workflows.schedules.create({ workflow: "w", trigger })) as any).code).toBe("workflow_schedule.monitor_conflict");
+    post.mockRejectedValue({ message: "x", response: { status: 429, data: { error: "x", code: "workflow_schedule.limit_reached", details: { limit: 20 } } } });
+    const l: any = await valyu.workflows.schedules.create({ workflow: "w", trigger });
+    expect([l.code, l.details]).toEqual(["workflow_schedule.limit_reached", { limit: 20 }]);
+  });
+});
+
+describe("audit fixes", () => {
+  it("sends per-item decisions on approveCheckpoint in snake_case", async () => {
+    const { valyu, post } = makeClient({});
+    await valyu.workflows.runs.approveCheckpoint("wfr_1", "C1", {
+      revision: 2,
+      items: { approveAll: true, decisions: [{ step: "R", key: "a", decision: "edit", base: "t@1", reportMarkdown: "x", data: { k: 1 } }, { step: "R", key: "b", decision: "drop" }] },
+      note: "n",
+    });
+    expect(post.mock.calls[0][0]).toBe(`${BASE}/workflows/runs/wfr_1/checkpoints/C1/confirm`);
+    expect(post.mock.calls[0][1]).toEqual({
+      revision: 2,
+      items: { approve_all: true, decisions: [{ step: "R", key: "a", decision: "edit", base: "t@1", report_markdown: "x", data: { k: 1 } }, { step: "R", key: "b", decision: "drop" }] },
+      note: "n",
+    });
+    await valyu.workflows.runs.approveCheckpoint("wfr_1", "C1", { revision: 0 });
+    expect(post.mock.calls[1][1]).toEqual({ revision: 0 });
+  });
+
+  it("sends dismissed suggestions with setLayout, and leaves it out when unset", async () => {
+    const { valyu, put } = makeClient({});
+    await valyu.workflows.definitions.setLayout("demo", { layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
+    expect(put.mock.calls[0][1]).toEqual({ layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
+    await valyu.workflows.definitions.setLayout("demo", { layout: {}, dismissed: {} });
+    expect(put.mock.calls[1][1]).toEqual({ layout: {}, dismissed: {} });
+    await valyu.workflows.definitions.setLayout("demo", { layout: {} });
+    expect(put.mock.calls[2][1]).toEqual({ layout: {} });
+  });
+
+  it("types a list input, a for_each over it, previous_run and a checkpoint read", async () => {
+    const def: import("../src/index").WorkflowDefinition = {
+      name: "d",
+      inputs: { companies: { type: "list", item: { type: "string", max_length: 100 }, max_items: 20 } },
+      steps: {
+        R: { kind: "research", query: "x {{item.value}}", for_each: { from: "inputs.companies" }, previous_run: [{ step: "R", output: "report" }] },
+      },
+      outputs: ["R.report"],
+    };
+    const { valyu, get } = makeClient({ id: "C1", status: "waiting", revision: 1, warnings: [], reviewed: [], data: [], item_steps: [{ step: "R", counts: { total: 1, done: 1, running: 0, failed: 0, skipped: 0 }, items: [] }] });
+    const r = await valyu.workflows.runs.getCheckpoint("wfr_1", "C1");
+    expect(def.steps.R).toBeDefined();
+    if (r.success) expect(r.item_steps?.[0].step).toBe("R");
+    expect(get).toHaveBeenCalled();
+  });
+});
+
+describe("workflows.schedules webhooks", () => {
+  const trigger = { kind: "schedule", cadence: { every: "day", at: "09:00" }, timezone: "UTC" } as const;
+  const S = `${BASE}/workflows/schedules`;
+
+  it("sends webhook_url on create and returns the secret", async () => {
+    const { valyu, post } = makeClient({ id: "wfs_1", webhook_secret: "whsec_x" });
+    const r: any = await valyu.workflows.schedules.create({ workflow: "w", trigger, webhookUrl: "https://example.com/hook" });
+    expect(post.mock.calls[0][0]).toBe(S);
+    expect(post.mock.calls[0][1]).toEqual({ workflow: "w", trigger, webhook_url: "https://example.com/hook" });
+    expect(r.webhook_secret).toBe("whsec_x");
+    await valyu.workflows.schedules.create({ workflow: "w", trigger });
+    expect(post.mock.calls[1][1]).toEqual({ workflow: "w", trigger });
+  });
+
+  it("sets, removes and keeps the URL on update", async () => {
+    const { valyu, patch } = makeClient({});
+    await valyu.workflows.schedules.update("wfs_1", { webhookUrl: "https://example.com/new" });
+    await valyu.workflows.schedules.update("wfs_1", { webhookUrl: null });
+    await valyu.workflows.schedules.update("wfs_1", { name: "n" });
+    expect(patch.mock.calls[0][1]).toEqual({ webhook_url: "https://example.com/new" });
+    expect(patch.mock.calls[1][1]).toEqual({ webhook_url: null });
+    expect(patch.mock.calls[2][1]).toEqual({ name: "n" });
+  });
+
+  it("maps a too long URL refusal to the field", async () => {
+    const { valyu, post } = makeClient();
+    post.mockRejectedValue({ message: "x", response: { status: 400, data: { error: "x", code: "workflow_schedule.invalid", fields: [{ field: "webhook_url", message: "must be at most 2000 characters" }] } } });
+    const r: any = await valyu.workflows.schedules.create({ workflow: "w", trigger, webhookUrl: "https://example.com/" + "a".repeat(2000) });
+    expect(r.code).toBe("workflow_schedule.invalid");
+    expect(r.error).toContain("field webhook_url: must be at most 2000 characters");
+  });
+
+  it("types the webhook payload with schedule_id", () => {
+    const p: import("../src/index").WorkflowRunWebhookPayload = {
+      event: "workflow_run.completed", run_id: "wfr_1", workflow: { name: "w", version: 1 }, status: "completed", reason: null,
+      created_at: "t", updated_at: "t", cost: { children_usd: 0, workflow_charge: { label: "x", usd: 0 }, total_usd: 0 }, schedule_id: "wfs_1",
+    };
+    expect(p.schedule_id).toBe("wfs_1");
+  });
+});
+
+describe("workflow loops", () => {
+  const loopDef: import("../src/index").WorkflowDefinition = {
+    name: "suppliers",
+    steps: { search: { kind: "research", query: "x", output_schema: { type: "object" } } as any },
+    loops: {
+      find: {
+        steps: ["search"],
+        max_rounds: 4,
+        until: { ref: "search.output_data", path: "suppliers", count_gte: 10 },
+        carry: { search: { previous: "search.output_data" } },
+        on_max_rounds: "fail",
+      },
+    },
+    outputs: ["find.search.output_data"],
+  };
+
+  it("sends loops as written", async () => {
+    const { valyu, post } = makeClient({ ok: true });
+    await valyu.workflows.definitions.validate(loopDef);
+    expect(JSON.stringify(post.mock.calls[0][1])).toContain(JSON.stringify(loopDef.loops));
+  });
+
+  it("sends a verify loop with list carry and a pdf output step as written", async () => {
+    const def: import("../src/index").WorkflowDefinition = {
+      name: "market",
+      steps: {
+        market: { kind: "research", query: "x" },
+        note: { kind: "output", type: "pdf", program: "agent", inputs: ["loop1.market.report"] },
+      },
+      loops: {
+        loop1: {
+          steps: ["market"],
+          max_rounds: 4,
+          until: { verify: { ref: "market.report", tier: "standard" } },
+          carry: { market: { previous: ["market.report", "loop1_until.findings"] } },
+        },
+      },
+      outputs: ["note.file"],
+    };
+    const { valyu, post } = makeClient({ ok: true });
+    await valyu.workflows.definitions.validate(def);
+    const sent = JSON.stringify(post.mock.calls[post.mock.calls.length - 1][1]);
+    expect(sent).toContain('"previous":["market.report","loop1_until.findings"]');
+    expect(sent).toContain('"type":"pdf"');
+  });
+
+  it("types a run read with loops, loop and skip_reason", async () => {
+    const run: import("../src/index").WorkflowRun = {
+      steps: [
+        { id: "search__r2", kind: "research", status: "skipped", task_id: null, version: null, attempts: 0, warnings: [], skip_reason: "loop_condition_met", loop: { id: "find", step: "search", round: 2, of: 4 } },
+      ],
+      loops: [{ id: "find", steps: ["search"], max_rounds: 4, rounds_run: 1, stop: "condition_met", value: 12, until: { step: "search__r1", path: "suppliers", count_gte: 10 } }],
+    } as any;
+    const { valyu } = makeClient(run);
+    const r: any = await valyu.workflows.runs.get("wfr_1");
+    expect(r.loops[0].stop).toBe("condition_met");
+    expect(r.steps[0].skip_reason).toBe("loop_condition_met");
   });
 });
