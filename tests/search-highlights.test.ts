@@ -52,7 +52,7 @@ describe("highlights", () => {
     await valyu.search("q", { highlights: {} });
     expect(post.mock.calls[0][1].highlights).toEqual({ max_characters: 500 });
     expect(post.mock.calls[1][1].highlights).toEqual({ query: "other" });
-    expect(post.mock.calls[2][1].highlights).toEqual({});
+    expect(post.mock.calls[2][1].highlights).toBe(true);
   });
 
   it("returns a response with highlights and no content", async () => {
@@ -102,5 +102,25 @@ describe("highlights", () => {
     expect(post).not.toHaveBeenCalled();
     await valyu.search("q", { highlights: { query: "x".repeat(1000) } });
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ fastMode: true }, "fastMode"],
+    [{ urlOnly: true }, "urlOnly"],
+  ])("rejects highlights with %p without a request", async (extra, flag) => {
+    const { valyu, post } = makeClient();
+    for (const highlights of [true, { maxCharacters: 1000 }] as const) {
+      const res = await valyu.search("q", { highlights, ...extra });
+      expect(res.success).toBe(false);
+      expect(res.error).toBe(`highlights cannot be used with ${flag}`);
+    }
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("allows fastMode and urlOnly when highlights is off", async () => {
+    const { valyu, post } = makeClient();
+    await valyu.search("q", { highlights: false, fastMode: true });
+    await valyu.search("q", { urlOnly: true });
+    expect(post).toHaveBeenCalledTimes(2);
   });
 });

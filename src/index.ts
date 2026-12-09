@@ -1226,21 +1226,25 @@ export class Valyu {
       }
 
       // Validate highlights config
-      if (
-        options.highlights !== undefined &&
-        typeof options.highlights === "object" &&
-        options.highlights !== null
-      ) {
-        const { maxCharacters, query: highlightsQuery } = options.highlights;
+      const highlightsOn =
+        options.highlights === true ||
+        (typeof options.highlights === "object" && options.highlights !== null);
+      if (highlightsOn) {
+        const { maxCharacters, query: highlightsQuery } =
+          typeof options.highlights === "object" && options.highlights !== null
+            ? options.highlights
+            : ({} as { maxCharacters?: number; query?: string });
         let highlightsError: string | undefined;
-        if (
+        if (options.fastMode || options.urlOnly) {
+          highlightsError = `highlights cannot be used with ${options.fastMode ? "fastMode" : "urlOnly"}`;
+        } else if (
           maxCharacters !== undefined &&
           (!Number.isInteger(maxCharacters) ||
             maxCharacters < 500 ||
             maxCharacters > 25000)
         ) {
           highlightsError =
-            "highlights.maxCharacters must be an integer between 500 and 25000";
+            "highlights.maxCharacters must be an integer from 500 to 25000";
         } else if (
           highlightsQuery !== undefined &&
           (typeof highlightsQuery !== "string" || highlightsQuery.length > 1000)
@@ -1427,7 +1431,8 @@ export class Valyu {
         if (options.highlights.query !== undefined) {
           highlights.query = options.highlights.query;
         }
-        payload.highlights = highlights;
+        // An empty object means the API defaults, the same as `true`.
+        payload.highlights = Object.keys(highlights).length > 0 ? highlights : true;
       }
 
       const response = await this.withRateLimitRetry(() =>
