@@ -2218,24 +2218,6 @@ export interface WorkflowLayoutOptions {
   layout: Record<string, { x: number; y: number }>;
   /** The version to change. The default is the latest. */
   version?: number;
-  /**
-   * The suggestions that you dismissed (a newer server): `{ "<step>:<code>": "<inputs_key>" }` from `suggestions`.
-   * It replaces the saved set; `{}` clears it. Leave it out to keep the saved set.
-   */
-  dismissed?: Record<string, string>;
-}
-
-/**
- * An entry of `suggestions` in a validate or save answer (a newer server). It is advice and never blocks a save or a run.
- * Use `inputs_key` as the value in `dismissed`. `fix` says how to add a verify step.
- */
-export interface WorkflowSuggestion {
-  code: string;
-  step: string;
-  shape: string;
-  message: string;
-  inputs_key: string;
-  fix?: Record<string, any>;
 }
 
 /** One item of a for-each step in a checkpoint read. */

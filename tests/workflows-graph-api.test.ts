@@ -363,16 +363,6 @@ describe("audit fixes", () => {
     expect(post.mock.calls[1][1]).toEqual({ revision: 0 });
   });
 
-  it("sends dismissed suggestions with setLayout, and leaves it out when unset", async () => {
-    const { valyu, put } = makeClient({});
-    await valyu.workflows.definitions.setLayout("demo", { layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
-    expect(put.mock.calls[0][1]).toEqual({ layout: { A: { x: 1, y: 2 } }, dismissed: { "A:verify_suggested": "sha256:x" } });
-    await valyu.workflows.definitions.setLayout("demo", { layout: {}, dismissed: {} });
-    expect(put.mock.calls[1][1]).toEqual({ layout: {}, dismissed: {} });
-    await valyu.workflows.definitions.setLayout("demo", { layout: {} });
-    expect(put.mock.calls[2][1]).toEqual({ layout: {} });
-  });
-
   it("types a list input, a for_each over it, previous_run and a checkpoint read", async () => {
     const def: import("../src/index").WorkflowDefinition = {
       name: "d",
