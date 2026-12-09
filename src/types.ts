@@ -127,7 +127,9 @@ export interface SourceScope {
 export interface SearchResult {
   title: string;
   url: string;
-  content: string | object | any[]; // Can be string, object, or array for structured data
+  content?: string | object | any[]; // Can be string, object, or array for structured data. Absent when the request set highlights
+  highlights?: string[]; // Verbatim passages in page order. Present only when the request set highlights; such a result has no content
+  highlight_scores?: number[]; // Relevance score (0-1) for each highlight, same order as highlights
   description?: string;
   source: string;
   source_type?: string; // "website", "data", "forum"
@@ -147,6 +149,12 @@ export interface SearchResult {
   authors?: string[];
   references?: string;
   metadata?: Record<string, any>;
+}
+
+/** Object form of the `highlights` search option. Both keys are optional. */
+export interface HighlightsConfig {
+  maxCharacters?: number; // Total highlight characters per result, integer 500 to 25000 (API default 3000)
+  query?: string; // A different question to pick passages with, max 1000 characters (defaults to the search query)
 }
 
 export interface SearchOptions {
@@ -174,6 +182,7 @@ export interface SearchOptions {
   fastMode?: boolean;
   urlOnly?: boolean;
   instructions?: string;
+  highlights?: boolean | HighlightsConfig; // Return verbatim highlight passages instead of content. true uses the API defaults. Cannot be combined with fastMode or urlOnly. Sent only when true or an object
 }
 
 export interface SearchResponse {

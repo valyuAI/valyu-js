@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.4
+
+- `search()`: new `highlights` option. Pass `true` for verbatim highlight passages with the API defaults, or `{ maxCharacters, query }`. `maxCharacters` is the total highlight characters per result (integer 500 to 25000, API default 3000). `query` picks passages with a different question than the search query (max 1000 characters). The SDK sends `highlights` only when you set it. It returns an error response before any request is sent if `maxCharacters` is out of range, if `query` is too long, or if `highlights` is used with `fastMode` or `urlOnly`. An empty object is sent as `true`.
+- `SearchResult` gains `highlights` (`string[]`) and `highlight_scores` (`number[]`, 0 to 1, same order). A result with highlights has no `content`, so `SearchResult.content` is now optional. New exported `HighlightsConfig` type.
+- TypeScript: `SearchResult.content` is now optional in the type. Code that reads `result.content` needs a check for `undefined`.
+
 ## 2.12.3
 
 - New graph workflows API. `workflows.definitions` has `list`, `get`, `versions`, `validate`, `save`, `setLayout`, `fork`, `share`, `delete` and `programs`. `workflows.runs` has `start`, `estimate`, `get`, `wait` (poll until the run ends or waits at a checkpoint), `list`, `cancel`, `retry`, `stepData`, `stepReport`, `stepItems`, `getCheckpoint`, `approveCheckpoint` and `downloadOutput`. `workflows.uploads.sign` signs an upload URL for a large file input, and `workflows.uploads.upload` signs and sends the bytes. A failed call returns `{ success: false, error, code, httpStatus, fields, details }`. The `error` text holds the error code and each issue with its code, step and path, for example `ref_old_form (step F1, path steps.F1.inputs.0)`.
