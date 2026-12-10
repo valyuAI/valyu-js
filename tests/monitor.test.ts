@@ -145,13 +145,13 @@ describe("monitor.create", () => {
     });
   });
 
-  it("appends the problem's hint to error as its own sentence, so an error says how to fix it, and keeps hint as its own field", async () => {
-    const HINT = "Choose a plan on the billing page.";
+  it("appends the problem's hint to error as its own sentence, so a 402 says how to fix it, and keeps hint as its own field", async () => {
+    const HINT = "Raise this key's spend cap on the API keys page, or create the monitor with a key that has room.";
     const { valyu, post } = makeClient();
     post.mockRejectedValue(
-      problem(403, {
-        code: "subscription_required",
-        detail: "Monitor needs a subscription plan.",
+      problem(402, {
+        code: "spend_cap_reached",
+        detail: "This key's spend cap cannot pay today's monitor charge.",
         hint: HINT,
       })
     );
@@ -160,10 +160,10 @@ describe("monitor.create", () => {
 
     expect(result).toMatchObject({
       success: false,
-      error: `Monitor needs a subscription plan. ${HINT}`,
+      error: `This key's spend cap cannot pay today's monitor charge. ${HINT}`,
       hint: HINT,
-      code: "subscription_required",
-      httpStatus: 403,
+      code: "spend_cap_reached",
+      httpStatus: 402,
     });
   });
 
@@ -339,19 +339,22 @@ describe("monitor.list, get, update, delete", () => {
   });
 
   // Protects the system pause reason: a regression that drops `paused_reason` from the monitor, or narrows it to
-  // the reasons known today, would hide why a monitor stopped or break callers when the API adds a reason.
+  // the three reasons known today, would hide why a monitor stopped or break callers when the API adds a reason.
   it("returns paused_reason as sent, for a known reason and for one the SDK does not know yet", async () => {
     const { valyu, get } = makeClient();
     get
+      .mockResolvedValueOnce(ok({ ...MONITOR, active: false, paused_reason: "spend_cap_reached" }))
       .mockResolvedValueOnce(ok({ ...MONITOR, active: false, paused_reason: "subscription_required" }))
       .mockResolvedValueOnce(ok({ ...MONITOR, active: false, paused_reason: "a_future_reason" }))
       .mockResolvedValueOnce(ok({ ...MONITOR, paused_reason: null }));
 
+    const capped = await valyu.monitor.get(MONITOR_ID);
     const unsubscribed = await valyu.monitor.get(MONITOR_ID);
     const future = await valyu.monitor.get(MONITOR_ID);
     const active = await valyu.monitor.get(MONITOR_ID);
 
-    expect(unsubscribed).toMatchObject({ success: true, monitor: { active: false, paused_reason: "subscription_required" } });
+    expect(capped).toMatchObject({ success: true, monitor: { active: false, paused_reason: "spend_cap_reached" } });
+    expect(unsubscribed.monitor?.paused_reason).toBe("subscription_required");
     expect(future.monitor?.paused_reason).toBe("a_future_reason");
     expect(active.monitor?.paused_reason).toBeNull();
   });
