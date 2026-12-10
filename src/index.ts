@@ -92,6 +92,24 @@ import {
   WorkflowDeleteResponse,
   RateLimitDetail,
   ResponseWarning,
+  MonitorCreateOptions,
+  MonitorUpdateOptions,
+  MonitorListOptions,
+  MonitorAlertsListOptions,
+  MonitorFeedbackOptions,
+  MonitorFeedbackListOptions,
+  MonitorResponse,
+  MonitorListResponse,
+  MonitorDeleteResponse,
+  MonitorWebhookTestResponse,
+  MonitorAlertResponse,
+  MonitorAlertsListResponse,
+  MonitorFeedbackResponse,
+  MonitorFeedbackListResponse,
+  MonitorFeedbackDeleteResponse,
+  MonitorErrorResponse,
+  MonitorWebhookVerifyOptions,
+  WebhookHeaderValue,
 } from "./types";
 
 const SDK_VERSION = "2.12.3";
@@ -488,15 +506,293 @@ export function verifyContentsWebhookSignature(
   timestamp: string,
   secret: string
 ): boolean {
-  const expected = createHmac("sha256", secret)
-    .update(`${timestamp}.${payload}`)
+  if (
+    typeof payload !== "string" ||
+    typeof signature !== "string" ||
+    typeof timestamp !== "string" ||
+    typeof secret !== "string"
+  ) {
+    return false;
+  }
+  return safeEqual(signature, hexSignature(payload, timestamp, secret));
+}
+
+/** `sha256=` plus the hex HMAC-SHA256 of `"<timestamp>.<payload>"`, keyed by `secret` as text. */
+function hexSignature(
+  payload: string | Uint8Array,
+  timestamp: string,
+  secret: string
+): string {
+  const digest = createHmac("sha256", secret)
+    .update(`${timestamp}.`)
+    .update(payload)
     .digest("hex");
-  const expectedSignature = `sha256=${expected}`;
-  if (signature.length !== expectedSignature.length) return false;
-  return timingSafeEqual(
-    Buffer.from(signature, "utf8"),
-    Buffer.from(expectedSignature, "utf8")
+  return `sha256=${digest}`;
+}
+
+/** Compares two strings by their UTF-8 bytes in constant time. Never throws. */
+function safeEqual(received: string, expected: string): boolean {
+  const a = Buffer.from(received, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** One header value, or `undefined` when it is missing, empty or sent more than once. */
+function singleHeader(value: WebhookHeaderValue): string | undefined {
+  const text = Array.isArray(value) ? (value.length === 1 ? value[0] : undefined) : value;
+  return typeof text === "string" && text !== "" ? text : undefined;
+}
+
+/** The Standard Webhooks key: the secret, without any `whsec_` prefix, base64-decoded. */
+function standardWebhookKey(secret: string): Buffer | undefined {
+  const raw = secret.startsWith("whsec_") ? secret.slice(6) : secret;
+  if (!raw || raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    return undefined;
+  }
+  const key = Buffer.from(raw, "base64");
+  return key.length > 0 ? key : undefined;
+}
+
+/**
+ * Verify the signature of a Monitor webhook.
+ *
+ * Every Monitor webhook carries two signatures over the same raw body; checking
+ * either one is enough:
+ * - **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature`):
+ *   pass `options.webhookId`. The signature header holds one or more
+ *   space-separated `v1,<base64>` values, each an HMAC-SHA256 over
+ *   `"<webhook-id>.<timestamp>.<raw body>"` keyed by the base64-decoded
+ *   `webhook_secret` (with or without a `whsec_` prefix).
+ * - **Valyu headers** (`X-Valyu-Signature`, `X-Valyu-Timestamp`): leave
+ *   `webhookId` out. The signature is `sha256=` plus the hex HMAC-SHA256 of
+ *   `"<timestamp>.<raw body>"` keyed by `webhook_secret`.
+ *
+ * Header values can be passed straight from `req.headers[...]` (a string, a
+ * list or nothing) or from `headers.get(...)`. Pass the raw request body, not
+ * parsed JSON. A timestamp more than `toleranceSeconds` from now (default 300)
+ * is rejected, which stops a captured request being replayed later; pass
+ * `null` to skip that check.
+ *
+ * Returns `false`, and never throws, for a missing or malformed header, a
+ * wrong signature, a secret that is not valid base64 (Standard Webhooks only)
+ * or a stale timestamp.
+ *
+ * @param payload - Raw request body (string or bytes)
+ * @param signature - `webhook-signature` or `X-Valyu-Signature` header value
+ * @param timestamp - `webhook-timestamp` or `X-Valyu-Timestamp` header value (seconds since the epoch)
+ * @param secret - The monitor's `webhook_secret`
+ * @param options.webhookId - `webhook-id` header value, to verify the Standard Webhooks signature
+ * @param options.toleranceSeconds - How far the timestamp may be from now, or `null` for no check
+ * @param options.now - The current time in seconds, for tests
+ */
+export function verifyMonitorWebhookSignature(
+  payload: string | Uint8Array,
+  signature: WebhookHeaderValue,
+  timestamp: WebhookHeaderValue,
+  secret: string,
+  options: MonitorWebhookVerifyOptions = {}
+): boolean {
+  try {
+    if (typeof payload !== "string" && !(payload instanceof Uint8Array)) return false;
+    if (typeof secret !== "string" || secret === "") return false;
+    const ts = singleHeader(timestamp);
+    if (ts === undefined || !/^\d{1,15}$/.test(ts)) return false;
+    const tolerance =
+      options.toleranceSeconds === undefined ? 300 : options.toleranceSeconds;
+    if (tolerance !== null) {
+      const now = options.now ?? Date.now() / 1000;
+      // Written so that a NaN tolerance or clock fails closed.
+      if (!(Math.abs(now - Number(ts)) <= tolerance)) return false;
+    }
+
+    if (options.webhookId !== undefined) {
+      const webhookId = singleHeader(options.webhookId);
+      const header = Array.isArray(signature) ? signature.join(" ") : signature;
+      const key = standardWebhookKey(secret);
+      if (webhookId === undefined || typeof header !== "string" || !key) return false;
+      const expected = `v1,${createHmac("sha256", key)
+        .update(`${webhookId}.${ts}.`)
+        .update(payload)
+        .digest("base64")}`;
+      return header
+        .split(" ")
+        .some((candidate) => candidate !== "" && safeEqual(candidate, expected));
+    }
+
+    const header = singleHeader(signature);
+    if (header === undefined) return false;
+    return safeEqual(header, hexSignature(payload, ts, secret));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verify a Monitor webhook in one line from the raw body, the request headers
+ * and the monitor's `webhook_secret`:
+ *
+ * ```ts
+ * verifyMonitorWebhook(rawBody, req.headers, webhookSecret);
+ * ```
+ *
+ * `headers` can be Node's `req.headers` (a plain object, any key case) or a
+ * Web `Headers` object. Checks the Standard Webhooks signature
+ * (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and, if that is
+ * absent or does not verify, the Valyu signature (`X-Valyu-Signature`,
+ * `X-Valyu-Timestamp`). Returns `false`, and never throws, for any input it
+ * cannot verify, including a missing `headers` object.
+ */
+export function verifyMonitorWebhook(
+  payload: string | Uint8Array,
+  headers:
+    | Record<string, WebhookHeaderValue>
+    | { get(name: string): string | null }
+    | null
+    | undefined,
+  secret: string,
+  options: { toleranceSeconds?: number | null; now?: number } = {}
+): boolean {
+  try {
+    if (headers === null || typeof headers !== "object") return false;
+    const getHeader = (name: string): WebhookHeaderValue => {
+      if (typeof (headers as { get?: unknown }).get === "function") {
+        return (headers as { get(n: string): string | null }).get(name);
+      }
+      for (const [key, value] of Object.entries(headers as Record<string, WebhookHeaderValue>)) {
+        if (key.toLowerCase() === name) return value;
+      }
+      return undefined;
+    };
+
+    const webhookId = getHeader("webhook-id");
+    if (
+      webhookId != null &&
+      verifyMonitorWebhookSignature(
+        payload,
+        getHeader("webhook-signature"),
+        getHeader("webhook-timestamp"),
+        secret,
+        { ...options, webhookId }
+      )
+    ) {
+      return true;
+    }
+    return verifyMonitorWebhookSignature(
+      payload,
+      getHeader("x-valyu-signature"),
+      getHeader("x-valyu-timestamp"),
+      secret,
+      options
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The failure shape of a Monitor call. The API answers with an RFC 9457
+ * problem (`code`, `detail`, `hint`, `retryable`, `instance`, and sometimes
+ * `field_errors` and `recovery`); the gateway's own 401 and 403 carry only
+ * `message` or `error`. `error` stays the one readable string, as on every
+ * other namespace, and the rest is kept so a caller can branch on `code`.
+ * `httpStatus` is the HTTP status, as on the workflows and edit errors.
+ */
+function monitorFailure(e: any): MonitorErrorResponse {
+  const data = e?.response?.data;
+  const body: Record<string, any> = data && typeof data === "object" ? data : {};
+  const text = String(body.detail || body.message || body.error || e?.message || "Request failed");
+  const hint = typeof body.hint === "string" && body.hint ? body.hint : "";
+  const joiner = /[.!?]$/.test(text) ? " " : ". ";
+  const out: MonitorErrorResponse = { success: false, error: hint ? `${text}${joiner}${hint}` : text };
+  if (typeof body.code === "string") out.code = body.code;
+  if (typeof e?.response?.status === "number") out.httpStatus = e.response.status;
+  if (typeof body.hint === "string") out.hint = body.hint;
+  if (typeof body.retryable === "boolean") out.retryable = body.retryable;
+  const requestId = body.instance || e?.response?.headers?.["x-valyu-tx-id"];
+  if (typeof requestId === "string") out.requestId = requestId;
+  if (Array.isArray(body.field_errors)) out.fieldErrors = body.field_errors;
+  if (body.recovery && typeof body.recovery === "object") out.recovery = body.recovery;
+  const rateLimit = rateLimitDetailFromCatch(e);
+  if (rateLimit) out.rateLimit = rateLimit;
+  return out;
+}
+
+const MONITOR_OPTION_KEYS = [
+  "query", "name", "sources", "active", "webhookUrl", "pauseAt",
+  "emailAlerts", "emailRecipients", "digest", "deepResearch", "extract",
+];
+const MONITOR_DIGEST_KEYS = ["every", "at", "timezone", "days"];
+const MONITOR_DEEP_RESEARCH_KEYS = ["mode", "query", "settings"];
+
+/**
+ * A failure for the first key of `options` the SDK does not know, so a
+ * misspelt or snake_case key (`monitor_id`, `webhook_url`) is refused
+ * instead of silently dropped. `null` when every key is known.
+ */
+function unknownMonitorOption(
+  options: unknown,
+  known: readonly string[],
+  prefix = ""
+): MonitorErrorResponse | null {
+  if (!options || typeof options !== "object") return null;
+  const unknown = Object.keys(options).find((key) => !known.includes(key));
+  if (unknown === undefined) return null;
+  const camel = unknown.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+  const advice = known.includes(camel)
+    ? `Did you mean \`${prefix}${camel}\`?`
+    : `Known options: ${known.map((key) => prefix + key).join(", ")}.`;
+  return { success: false, error: `Unknown option \`${prefix}${unknown}\`. ${advice}` };
+}
+
+/** The unknown-key failure of a monitor create or update, checking `digest` and `deepResearch` too. */
+function unknownMonitorPayloadOption(
+  options: MonitorCreateOptions | MonitorUpdateOptions
+): MonitorErrorResponse | null {
+  return (
+    unknownMonitorOption(options, MONITOR_OPTION_KEYS) ||
+    unknownMonitorOption(options?.digest, MONITOR_DIGEST_KEYS, "digest.") ||
+    unknownMonitorOption(options?.deepResearch, MONITOR_DEEP_RESEARCH_KEYS, "deepResearch.")
   );
+}
+
+/**
+ * A `digest` or `deep_research` object the API takes: `null` stays `null`
+ * (the feature off) and only the keys that are set are sent.
+ */
+function monitorFeaturePayload(
+  options: object | null,
+  keys: readonly string[]
+): Record<string, unknown> | null {
+  if (options === null) return null;
+  const source = options as Record<string, unknown>;
+  const body: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) body[key] = source[key];
+  }
+  return body;
+}
+
+/** The body of a monitor create or update, from the SDK's camelCase options. */
+function monitorPayload(
+  options: MonitorCreateOptions | MonitorUpdateOptions
+): Record<string, any> {
+  const body: Record<string, any> = {};
+  if (options.query !== undefined) body.query = options.query;
+  if (options.name !== undefined) body.name = options.name;
+  if (options.sources !== undefined) body.sources = options.sources;
+  if (options.active !== undefined) body.active = options.active;
+  if (options.webhookUrl !== undefined) body.webhook_url = options.webhookUrl;
+  if (options.pauseAt !== undefined) body.pause_at = options.pauseAt;
+  if (options.emailAlerts !== undefined) body.email_alerts = options.emailAlerts;
+  if (options.emailRecipients !== undefined) body.email_recipients = options.emailRecipients;
+  if (options.digest !== undefined) {
+    body.digest = monitorFeaturePayload(options.digest, MONITOR_DIGEST_KEYS);
+  }
+  if (options.deepResearch !== undefined) {
+    body.deep_research = monitorFeaturePayload(options.deepResearch, MONITOR_DEEP_RESEARCH_KEYS);
+  }
+  if (options.extract !== undefined) body.extract = options.extract;
+  return body;
 }
 
 /**
@@ -872,6 +1168,40 @@ export class Valyu {
     };
   };
 
+  // Monitor API namespace
+  public monitor: {
+    create: (options: MonitorCreateOptions) => Promise<MonitorResponse>;
+    list: (options?: MonitorListOptions) => Promise<MonitorListResponse>;
+    get: (monitorId: string) => Promise<MonitorResponse>;
+    update: (
+      monitorId: string,
+      options: MonitorUpdateOptions
+    ) => Promise<MonitorResponse>;
+    delete: (monitorId: string) => Promise<MonitorDeleteResponse>;
+    /** Shorthand for `update(id, { active: false })`. */
+    pause: (monitorId: string) => Promise<MonitorResponse>;
+    /** Shorthand for `update(id, { active: true })`. */
+    resume: (monitorId: string) => Promise<MonitorResponse>;
+    testWebhook: (monitorId: string) => Promise<MonitorWebhookTestResponse>;
+    rotateWebhookSecret: (monitorId: string) => Promise<MonitorResponse>;
+    alerts: {
+      list: (options?: MonitorAlertsListOptions) => Promise<MonitorAlertsListResponse>;
+      get: (alertId: string) => Promise<MonitorAlertResponse>;
+    };
+    feedback: {
+      submit: (
+        alertId: string,
+        options: MonitorFeedbackOptions
+      ) => Promise<MonitorFeedbackResponse>;
+      get: (alertId: string) => Promise<MonitorFeedbackResponse>;
+      delete: (alertId: string) => Promise<MonitorFeedbackDeleteResponse>;
+      list: (
+        monitorId: string,
+        options?: MonitorFeedbackListOptions
+      ) => Promise<MonitorFeedbackListResponse>;
+    };
+  };
+
   /**
    * @param apiKey - API key (default: the VALYU_API_KEY environment variable)
    * @param baseUrl - API base URL
@@ -998,6 +1328,29 @@ export class Valyu {
       uploads: {
         sign: (o) => this._wf("POST", "/workflows/uploads", { body: { filename: o.filename, media_type: o.mediaType, size: o.size } }),
         upload: (o) => this._wfUpload(o),
+      },
+    };
+
+    // Initialize Monitor namespace
+    this.monitor = {
+      create: this._monitorCreate.bind(this),
+      list: this._monitorList.bind(this),
+      get: this._monitorGet.bind(this),
+      update: this._monitorUpdate.bind(this),
+      delete: this._monitorDelete.bind(this),
+      pause: this._monitorPause.bind(this),
+      resume: this._monitorResume.bind(this),
+      testWebhook: this._monitorTestWebhook.bind(this),
+      rotateWebhookSecret: this._monitorRotateWebhookSecret.bind(this),
+      alerts: {
+        list: this._monitorAlertsList.bind(this),
+        get: this._monitorAlertsGet.bind(this),
+      },
+      feedback: {
+        submit: this._monitorFeedbackSubmit.bind(this),
+        get: this._monitorFeedbackGet.bind(this),
+        delete: this._monitorFeedbackDelete.bind(this),
+        list: this._monitorFeedbackList.bind(this),
       },
     };
   }
@@ -3855,6 +4208,288 @@ export class Valyu {
       return { success: false, error: `Upload failed: ${e?.response?.status ?? e?.message}`, httpStatus: e?.response?.status };
     }
   }
+
+  // -------------------------------------------------------------------------
+  // Monitor
+  // -------------------------------------------------------------------------
+
+  /** A query string from the options that were set, URL-encoded (a `+` in a timestamp offset survives). */
+  private monitorQuery(params: Record<string, string | number | undefined>): string {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) query.append(key, String(value));
+    }
+    const text = query.toString();
+    return text ? `?${text}` : "";
+  }
+
+  /** The URL of a monitor, or of a path under it. */
+  private monitorUrl(monitorId: string, suffix = ""): string {
+    return `${this.baseUrl}/monitor/${encodeURIComponent(monitorId)}${suffix}`;
+  }
+
+  /** The URL of an alert, or of a path under it. */
+  private monitorAlertUrl(alertId: string, suffix = ""): string {
+    return `${this.baseUrl}/monitor/alerts/${encodeURIComponent(alertId)}${suffix}`;
+  }
+
+  /**
+   * Monitor: Create a monitor, a standing query that new items are scored against.
+   * The response carries `webhook_secret` when you set `webhookUrl`; it is shown once.
+   * By default each match is delivered as it happens and no research runs. Set `digest` to batch
+   * matches on a schedule, and `deepResearch` (`{}` for the defaults) to run DeepResearch on them.
+   * Any API key can create one; its charges count against the creating key's spend cap. A 402 with
+   * `code` `"spend_cap_reached"` or `"insufficient_credits"` means the key or the organisation cannot
+   * pay today's charge: raise the key's spend cap or top up.
+   * @param options - query, and optionally name, sources, active, webhookUrl, pauseAt, emailAlerts, emailRecipients, digest, deepResearch, extract
+   */
+  private async _monitorCreate(
+    options: MonitorCreateOptions
+  ): Promise<MonitorResponse> {
+    const invalid = unknownMonitorPayloadOption(options);
+    if (invalid) return invalid;
+    try {
+      const response = await this.withRateLimitRetry(() =>
+        this.client.post(`${this.baseUrl}/monitor`, monitorPayload(options), {
+          headers: this.headers,
+          timeout: this.timeout,
+        })
+      );
+      return { success: true, monitor: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor: List your organization's monitors, newest first. */
+  private async _monitorList(
+    options: MonitorListOptions = {}
+  ): Promise<MonitorListResponse> {
+    const invalid = unknownMonitorOption(options, ["limit", "offset"]);
+    if (invalid) return invalid;
+    try {
+      const query = this.monitorQuery({ limit: options.limit, offset: options.offset });
+      const response = await this.client.get(`${this.baseUrl}/monitor${query}`, {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, ...response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor: Read one monitor. It never includes `webhook_secret`. */
+  private async _monitorGet(monitorId: string): Promise<MonitorResponse> {
+    try {
+      const response = await this.client.get(this.monitorUrl(monitorId), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, monitor: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /**
+   * Monitor: Change a monitor. Only the fields you send change. `digest: null` delivers each
+   * match as it happens and `deepResearch: null` turns research off. Inside an object only the
+   * keys you send change, except `deepResearch.settings`, which is replaced whole.
+   */
+  private async _monitorUpdate(
+    monitorId: string,
+    options: MonitorUpdateOptions
+  ): Promise<MonitorResponse> {
+    const invalid = unknownMonitorPayloadOption(options);
+    if (invalid) return invalid;
+    try {
+      const response = await this.client.patch(
+        this.monitorUrl(monitorId),
+        monitorPayload(options),
+        { headers: this.headers, timeout: this.timeout }
+      );
+      return { success: true, monitor: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor: Pause a monitor. New items are not scored against it until you resume it. */
+  private async _monitorPause(monitorId: string): Promise<MonitorResponse> {
+    return this._monitorUpdate(monitorId, { active: false });
+  }
+
+  /**
+   * Monitor: Resume a paused monitor. A `pause_at` that has already passed is cleared, so it does not pause again at once.
+   * Fails with HTTP 402 and `code` `"spend_cap_reached"` or `"insufficient_credits"` when the key that created the monitor
+   * or the organisation cannot pay today's charge: raise the key's spend cap or top up, then resume again.
+   */
+  private async _monitorResume(monitorId: string): Promise<MonitorResponse> {
+    return this._monitorUpdate(monitorId, { active: true });
+  }
+
+  /** Monitor: Delete a monitor. Its alerts stay listed, with `monitor_id` null. */
+  private async _monitorDelete(monitorId: string): Promise<MonitorDeleteResponse> {
+    try {
+      const response = await this.client.delete(this.monitorUrl(monitorId), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, ...response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /**
+   * Monitor: Send one signed `monitor.test` event to the monitor's webhook now.
+   * A receiver that fails is still `success: true`, with `delivered: false`.
+   */
+  private async _monitorTestWebhook(
+    monitorId: string
+  ): Promise<MonitorWebhookTestResponse> {
+    try {
+      const response = await this.client.post(
+        this.monitorUrl(monitorId, "/webhook/test"),
+        {},
+        { headers: this.headers, timeout: this.timeout }
+      );
+      const { delivered, status_code, error } = response.data ?? {};
+      return {
+        success: true,
+        delivered,
+        receiver_status_code: status_code ?? null,
+        receiver_error: error ?? null,
+      };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor: Replace the webhook signing secret. The old one stops working at once; the new one is in this response only. */
+  private async _monitorRotateWebhookSecret(
+    monitorId: string
+  ): Promise<MonitorResponse> {
+    try {
+      const response = await this.client.post(
+        this.monitorUrl(monitorId, "/webhook/rotate"),
+        {},
+        { headers: this.headers, timeout: this.timeout }
+      );
+      return { success: true, monitor: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor alerts: List matched items, newest first. */
+  private async _monitorAlertsList(
+    options: MonitorAlertsListOptions = {}
+  ): Promise<MonitorAlertsListResponse> {
+    const invalid = unknownMonitorOption(options, ["monitorId", "status", "since", "until", "limit", "offset"]);
+    if (invalid) return invalid;
+    try {
+      const query = this.monitorQuery({
+        monitor_id: options.monitorId,
+        status: options.status,
+        since: options.since,
+        until: options.until,
+        limit: options.limit,
+        offset: options.offset,
+      });
+      const response = await this.client.get(`${this.baseUrl}/monitor/alerts${query}`, {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, ...response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor alerts: Read one alert. When its status is `started`, poll its `deepresearch_id` with the key that created the monitor. */
+  private async _monitorAlertsGet(alertId: string): Promise<MonitorAlertResponse> {
+    try {
+      const response = await this.client.get(this.monitorAlertUrl(alertId), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, alert: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor feedback: Say how a match did. One entry per alert; giving feedback again replaces it. */
+  private async _monitorFeedbackSubmit(
+    alertId: string,
+    options: MonitorFeedbackOptions
+  ): Promise<MonitorFeedbackResponse> {
+    const invalid = unknownMonitorOption(options, ["isMatch", "feedback"]);
+    if (invalid) return invalid;
+    try {
+      const body: Record<string, any> = { is_match: options.isMatch };
+      if (options.feedback !== undefined) body.feedback = options.feedback;
+      const response = await this.client.post(
+        this.monitorAlertUrl(alertId, "/feedback"),
+        body,
+        { headers: this.headers, timeout: this.timeout }
+      );
+      return { success: true, feedback: response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor feedback: Read the feedback given for one alert. `feedback` is `null` when there is none. */
+  private async _monitorFeedbackGet(
+    alertId: string
+  ): Promise<MonitorFeedbackResponse> {
+    try {
+      const response = await this.client.get(this.monitorAlertUrl(alertId, "/feedback"), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, feedback: response.data?.feedback ?? null };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor feedback: Remove the feedback given for one alert. `deleted` is `false` when there was none. */
+  private async _monitorFeedbackDelete(
+    alertId: string
+  ): Promise<MonitorFeedbackDeleteResponse> {
+    try {
+      const response = await this.client.delete(this.monitorAlertUrl(alertId, "/feedback"), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, ...response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
+
+  /** Monitor feedback: List a monitor's feedback, newest first. */
+  private async _monitorFeedbackList(
+    monitorId: string,
+    options: MonitorFeedbackListOptions = {}
+  ): Promise<MonitorFeedbackListResponse> {
+    const invalid = unknownMonitorOption(options, ["limit"]);
+    if (invalid) return invalid;
+    try {
+      const query = this.monitorQuery({ limit: options.limit });
+      const response = await this.client.get(this.monitorUrl(monitorId, `/feedback${query}`), {
+        headers: this.headers,
+        timeout: this.timeout,
+      });
+      return { success: true, ...response.data };
+    } catch (e: any) {
+      return monitorFailure(e);
+    }
+  }
 }
 
 export type {
@@ -4026,6 +4661,42 @@ export type {
   WorkflowVersionsResponse,
   WorkflowPreviewResponse,
   WorkflowDeleteResponse,
+  MonitorSource,
+  MonitorDigestEvery,
+  MonitorPausedReason,
+  MonitorAlertStatus,
+  MonitorDigestOptions,
+  MonitorDeepResearchOptions,
+  MonitorExtract,
+  MonitorPricing,
+  MonitorCreateOptions,
+  MonitorUpdateOptions,
+  MonitorListOptions,
+  MonitorAlertsListOptions,
+  MonitorFeedbackOptions,
+  MonitorFeedbackListOptions,
+  MonitorDigest,
+  MonitorDeepResearch,
+  Monitor,
+  MonitorAlertItem,
+  MonitorClinicalTrial,
+  MonitorClinicalTrialChange,
+  MonitorPatent,
+  MonitorFeedback,
+  MonitorAlert,
+  MonitorResponse,
+  MonitorListResponse,
+  MonitorDeleteResponse,
+  MonitorWebhookTestResponse,
+  MonitorAlertResponse,
+  MonitorAlertsListResponse,
+  MonitorFeedbackResponse,
+  MonitorFeedbackListResponse,
+  MonitorFeedbackDeleteResponse,
+  MonitorErrorResponse,
+  MonitorWebhookVerifyOptions,
+  WebhookHeaderValue,
+  MonitorErrorFields,
   WorkflowApiError,
   WorkflowApiResult,
   WorkflowBinding,

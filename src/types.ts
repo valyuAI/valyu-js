@@ -2206,3 +2206,417 @@ export interface WorkflowEstimate {
   note: string;
   for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; note: string }>;
 }
+
+// ---------------------------------------------------------------------------
+// Monitor API
+// ---------------------------------------------------------------------------
+
+/**
+ * A source a monitor can be pinned to. The API may offer more than these over
+ * time, so any string is accepted; `null` (or leaving `sources` out) means
+ * every source available to you.
+ */
+export type MonitorSource =
+  | "arxiv"
+  | "pubmed"
+  | "biorxiv"
+  | "medrxiv"
+  | "chemrxiv"
+  | "clinicaltrials"
+  | "patents_us"
+  | "patents_eu"
+  | "patents"
+  | (string & {});
+
+/** How often a digest runs. */
+export type MonitorDigestEvery = "day" | "week" | "month";
+
+/** Where an alert is. `started` means DeepResearch accepted the task, not that the report is ready. */
+export type MonitorAlertStatus =
+  | "alert_only"
+  | "scheduled"
+  | "starting"
+  | "started"
+  | "failed"
+  | "skipped"
+  | (string & {});
+
+/**
+ * Batch matches into a digest delivered on a schedule. Sent to the API as
+ * `digest`. Leave it out (or `null`) and each match is delivered as it
+ * happens; `{}` is a daily digest at 09:00 UTC.
+ */
+export interface MonitorDigestOptions {
+  /** `day` (default), `week` or `month`. */
+  every?: MonitorDigestEvery;
+  /** A whole hour, `HH:00` (24-hour), on the clock of `timezone`. Default `09:00`. */
+  at?: string;
+  /** An IANA timezone name such as `Europe/London`. Default `UTC`. */
+  timezone?: string;
+  /**
+   * The days it runs on. With `every: "week"`: 1 (Monday) to 7 (Sunday). With
+   * `"month"`: 1 to 28. Default `[1]`. Leave out (or `null`) for `"day"`.
+   */
+  days?: number[] | null;
+}
+
+/**
+ * Run DeepResearch on matches. Sent to the API as `deep_research`. Leave it
+ * out (or `null`) and no research runs: each match is recorded as an alert
+ * only. `{}` turns research on with the defaults. With a `digest`, one task
+ * runs per digest; without one, one task per match.
+ */
+export interface MonitorDeepResearchOptions {
+  /** `instant`, `fast`, `standard` (default), `heavy` or `max`. Sets the price of each run. */
+  mode?: "instant" | "fast" | "standard" | "heavy" | "max";
+  /** Your own research brief, up to 10,000 characters. `null` uses the built-in brief. */
+  query?: string | null;
+  /**
+   * Any other field of a DeepResearch task, passed through as sent (so use the
+   * API's own snake_case names, for example `output_formats`). At most 16 KB
+   * as JSON. `query`, `input`, `mode`, `urls`, `files`, `webhook_url`,
+   * `webhook_events` and `metadata` are set by the monitor and refused here.
+   */
+  settings?: Record<string, any>;
+}
+
+/** A monitor's daily charge for the sources it watches. */
+export interface MonitorPricing {
+  daily_credits: number;
+}
+
+/** JSON output extraction config for a monitor (`extract`). */
+export interface MonitorExtract {
+  /** A JSON Schema with `"type": "object"` or `"array"` at the top (at most 5,000 characters). */
+  schema: Record<string, any>;
+}
+
+export interface MonitorCreateOptions {
+  /**
+   * What to watch for, in plain language, 1-2,000 characters. The same query
+   * can back several monitors when their other settings differ; an identical
+   * monitor is refused with `monitor_exists`.
+   */
+  query: string;
+  /** An optional label of 1-120 characters. It does not affect matching. */
+  name?: string | null;
+  /** Pin the monitor to these sources. `null` or omitted: every source available to you. */
+  sources?: MonitorSource[] | null;
+  /** `false` creates the monitor paused. Default `true`. */
+  active?: boolean;
+  /** Where alerts are POSTed, signed with the monitor's `webhook_secret`. `https` only, a public host. */
+  webhookUrl?: string | null;
+  /** When the monitor pauses itself: an ISO 8601 time with a time zone, in the future and at most 366 days ahead. */
+  pauseAt?: string | null;
+  /** Email every match as it happens, or one digest email per run with a `digest` and research off. Refused on a research digest. */
+  emailAlerts?: boolean;
+  /**
+   * Account emails of organization members who receive alert emails (at most 20).
+   * `null` sends to the monitor owner only. Replaces the owner when set.
+   */
+  emailRecipients?: string[] | null;
+  /** `null` or omitted: each match is delivered as it happens. An object: matches are batched into a digest. */
+  digest?: MonitorDigestOptions | null;
+  /** `null` or omitted: no research. An object (`{}` for the defaults): DeepResearch runs on matches. */
+  deepResearch?: MonitorDeepResearchOptions | null;
+  /**
+   * Return structured JSON for each match instead of running DeepResearch (`extracted` on the alert).
+   * Cannot be combined with `deepResearch` or `digest`. Billed per match.
+   */
+  extract?: MonitorExtract | null;
+}
+
+/**
+ * Only the fields you send change. `digest: null` and `deepResearch: null` turn
+ * that feature off. Inside an object, only the keys you send change, except
+ * `deepResearch.settings`, which is replaced whole.
+ */
+export interface MonitorUpdateOptions {
+  query?: string;
+  name?: string | null;
+  sources?: MonitorSource[] | null;
+  active?: boolean;
+  /** A different URL returns a new `webhook_secret`; `null` removes the webhook and its secret. */
+  webhookUrl?: string | null;
+  pauseAt?: string | null;
+  /** Email every match as it happens, or one digest email per run with a `digest` and research off. Refused on a research digest. */
+  emailAlerts?: boolean;
+  /** Account emails of organization members (at most 20). `null` or `[]` reverts to the monitor owner only. */
+  emailRecipients?: string[] | null;
+  /** An object turns the digest on or changes its schedule; `null` delivers each match as it happens. */
+  digest?: MonitorDigestOptions | null;
+  /** An object turns research on or changes it; `null` turns it off (the stored mode, query and settings come back when it is on again). */
+  deepResearch?: MonitorDeepResearchOptions | null;
+  /** Set or update JSON output extraction schema, or `null` to remove it. */
+  extract?: MonitorExtract | null;
+}
+
+export interface MonitorListOptions {
+  /** 1-100. Default 50. */
+  limit?: number;
+  /** 0-10,000. Default 0. */
+  offset?: number;
+}
+
+export interface MonitorAlertsListOptions {
+  /** Only alerts of this monitor. */
+  monitorId?: string;
+  /** Only alerts with this status. */
+  status?: MonitorAlertStatus;
+  /** Inclusive, on `matched_at`. An ISO 8601 date or date-time; a date-time without an offset is UTC. */
+  since?: string;
+  /** Exclusive, and after `since`. */
+  until?: string;
+  /** 1-100. Default 50. */
+  limit?: number;
+  /** 0-100,000. Default 0. */
+  offset?: number;
+}
+
+export interface MonitorFeedbackOptions {
+  /** `true`: a good match. `false`: it should not have matched. */
+  isMatch: boolean;
+  /** Why, in a sentence. Up to 1,000 characters. */
+  feedback?: string | null;
+}
+
+export interface MonitorFeedbackListOptions {
+  /** 1-1,000. Default 100. */
+  limit?: number;
+}
+
+/** The `digest` object of a monitor, as the API returns it. */
+export interface MonitorDigest {
+  every: MonitorDigestEvery | (string & {});
+  /** `HH:00` on the clock of `timezone`. */
+  at: string;
+  timezone: string;
+  /** Weekdays (1-7) or days of the month (1-28); `null` for a daily digest. */
+  days: number[] | null;
+  /** When the next digest runs (UTC), or `null` while the monitor is paused. */
+  next_run_at: string | null;
+}
+
+/** The `deep_research` object of a monitor, as the API returns it. */
+export interface MonitorDeepResearch {
+  mode: string;
+  query: string | null;
+  settings: Record<string, any>;
+}
+
+/**
+ * Why the system paused a monitor: the creating key's spend cap or the organisation's
+ * balance cannot pay its charges, or (from 1 January 2027) the organisation has no subscription
+ * plan. Open, so a reason the API adds later still type checks.
+ */
+export type MonitorPausedReason = OpenString<"spend_cap_reached" | "insufficient_credits" | "subscription_required">;
+
+export interface Monitor {
+  id: string;
+  name: string | null;
+  query: string;
+  /** `null` means every source. */
+  sources?: string[] | null;
+  active: boolean;
+  webhook_url: string | null;
+  pause_at?: string | null;
+  /**
+   * Set only when the system paused the monitor because the key that created it hit its
+   * spend cap (`"spend_cap_reached"`) or the organisation ran out of credits
+   * (`"insufficient_credits"`), or, from 1 January 2027, the organisation has no subscription plan
+   * (`"subscription_required"`). `null` while active and when you paused it yourself.
+   */
+  paused_reason?: MonitorPausedReason | null;
+  email_alerts?: boolean;
+  /** Active member emails receiving alert emails, or `null` for the monitor owner only. */
+  email_recipients?: string[] | null;
+  /** `null`: each match is delivered as it happens. An object: matches are batched into a digest on this schedule. */
+  digest: MonitorDigest | null;
+  /** `null`: no research. An object: DeepResearch runs on matches (one task per match, or per digest run). */
+  deep_research: MonitorDeepResearch | null;
+  /** JSON output extraction schema, or `null` when not configured. */
+  extract?: MonitorExtract | null;
+  /** What the monitor is charged per UTC day while active. JSON output is charged on top, per match. */
+  pricing?: MonitorPricing;
+  /** Only in the response that generated it: create with a `webhookUrl`, a change of `webhookUrl`, and rotate. Store it then. */
+  webhook_secret?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One tracked field that changed since the trial's previous registry revision. */
+export interface MonitorClinicalTrialChange {
+  field: string;
+  from: unknown;
+  to: unknown;
+}
+
+/**
+ * Structured facts of a `clinicaltrials` alert. One alert is one registry
+ * revision (a new registration or an update), so a study can alert more than once.
+ */
+export interface MonitorClinicalTrial {
+  nct_id: string | null;
+  /** `true` for a new registration, `false` for an update. */
+  is_new: boolean | null;
+  overall_status: string | null;
+  /** `[]` when unknown. */
+  phases: string[];
+  study_type: string | null;
+  enrollment: number | null;
+  sponsor: string | null;
+  first_post_date: string | null;
+  primary_completion_date: string | null;
+  completion_date: string | null;
+  results_first_post_date: string | null;
+  has_results: boolean | null;
+  /** What changed since the previous revision: `[]` for a new registration or routine edit, `null` when no earlier revision was stored yet. */
+  changes: MonitorClinicalTrialChange[] | null;
+}
+
+/** Structured facts of a `patents_us` / `patents_eu` alert. */
+export interface MonitorPatent {
+  /** `US:<number>` or `EP:<number>`. */
+  patent_uid: string | null;
+  patent_number: string | null;
+  /** B1/B2 a grant, A1/A2 an application. */
+  kind_code: string | null;
+  assignee: string | null;
+  filing_date: string | null;
+  /** IPC classification. */
+  ipc: string | null;
+}
+
+export interface MonitorAlertItem {
+  title: string | null;
+  /** `null` for a source with no public link per item. */
+  url: string | null;
+  authors: string[];
+  published_at: string | null;
+  doi: string | null;
+  source: string | null;
+  categories: string[];
+  journal: string | null;
+}
+
+export interface MonitorFeedback {
+  alert_id: string;
+  item_title: string | null;
+  is_match: boolean;
+  feedback: string;
+  created_at: string;
+}
+
+export interface MonitorAlert {
+  id: string;
+  /** `null` once the monitor is deleted. */
+  monitor_id: string | null;
+  monitor_name: string | null;
+  query: string;
+  /**
+   * The same for every version of one story from a source that revises its
+   * items, so you can fold those alerts together. `null` for other sources.
+   */
+  story_id?: string | null;
+  item: MonitorAlertItem;
+  /** How well the item matched the query, from 0 to 1. `null` when no score was recorded. */
+  score: number | null;
+  status: MonitorAlertStatus;
+  status_reason: string | null;
+  /** Set once research has started. Poll it with the key that created the monitor. */
+  deepresearch_id: string | null;
+  /** For JSON output monitors: the item extracted into the monitor's schema (`null` until read). */
+  extracted?: any;
+  /** `clinicaltrials` alerts only: the trial's structured facts. */
+  clinical_trial?: MonitorClinicalTrial;
+  /** `patents_us` / `patents_eu` alerts only: the patent's structured facts. */
+  patent?: MonitorPatent;
+  matched_at: string;
+  started_at: string | null;
+  feedback?: MonitorFeedback | null;
+}
+
+/**
+ * The fields of a failed Monitor call. `error` is one readable string; the
+ * rest are set when the API sent them (an RFC 9457 problem), so you can
+ * branch on `code`.
+ */
+export interface MonitorErrorFields {
+  error?: string;
+  /** A stable error code, such as `monitor_exists` or `subscription_required`. */
+  code?: string;
+  /** The HTTP status of the failed call. Not set when no response arrived. */
+  httpStatus?: number;
+  hint?: string;
+  retryable?: boolean;
+  requestId?: string;
+  fieldErrors?: { field: string; error: string }[];
+  recovery?: Record<string, any>;
+  rateLimit?: RateLimitDetail;
+}
+
+/** What every Monitor method returns when the call fails. */
+export interface MonitorErrorResponse extends MonitorErrorFields {
+  success: false;
+  error: string;
+}
+
+export interface MonitorResponse extends MonitorErrorFields {
+  success: boolean;
+  monitor?: Monitor;
+}
+
+export interface MonitorListResponse extends Omit<MonitorResponse, "monitor"> {
+  monitors?: Monitor[];
+  has_more?: boolean;
+}
+
+export interface MonitorDeleteResponse extends Omit<MonitorResponse, "monitor"> {
+  id?: string;
+  deleted?: boolean;
+}
+
+export interface MonitorWebhookTestResponse extends Omit<MonitorResponse, "monitor"> {
+  /** `true` when your receiver answered with a 2xx. */
+  delivered?: boolean;
+  /** Your receiver's HTTP status, or `null` when it could not be reached. */
+  receiver_status_code?: number | null;
+  /** Why delivery failed (for example `http 500`), or `null`. Named apart from `error`, which means the call itself failed. */
+  receiver_error?: string | null;
+}
+
+export interface MonitorAlertResponse extends Omit<MonitorResponse, "monitor"> {
+  alert?: MonitorAlert;
+}
+
+export interface MonitorAlertsListResponse extends Omit<MonitorResponse, "monitor"> {
+  alerts?: MonitorAlert[];
+  has_more?: boolean;
+}
+
+export interface MonitorFeedbackResponse extends Omit<MonitorResponse, "monitor"> {
+  /** The saved entry (submit) or the entry for the alert, `null` when none was given (get). */
+  feedback?: MonitorFeedback | null;
+}
+
+export interface MonitorFeedbackListResponse extends Omit<MonitorResponse, "monitor"> {
+  feedback?: MonitorFeedback[];
+  has_more?: boolean;
+}
+
+export interface MonitorFeedbackDeleteResponse extends Omit<MonitorResponse, "monitor"> {
+  alert_id?: string;
+  deleted?: boolean;
+}
+
+/** A header value as Node, Express or Next.js hands it over: one string, a list, or nothing. */
+export type WebhookHeaderValue = string | string[] | null | undefined;
+
+export interface MonitorWebhookVerifyOptions {
+  /** The `webhook-id` header. Set it to verify the Standard Webhooks `webhook-signature`; leave it out to verify `X-Valyu-Signature`. */
+  webhookId?: WebhookHeaderValue;
+  /** How far the timestamp may be from now, in seconds. Default 300. `null` skips the check. */
+  toleranceSeconds?: number | null;
+  /** The current time in seconds since the epoch, for tests. */
+  now?: number;
+}
