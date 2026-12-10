@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.13.1
+
+- Monitors work with every API key, including budget-capped keys. A monitor's charges count against the spend cap of the key that created it, so a capped key is the simplest way to bound what a monitor can spend.
+- `monitor.create` and `monitor.resume` can fail with HTTP 402 and `code` `"spend_cap_reached"` (raise the creating key's spend cap) or `"insufficient_credits"` (top up) when today's charge cannot be paid; `error` ends with the API's hint on what to do.
+- `Monitor.paused_reason` and `MonitorPausedReason` document `"spend_cap_reached"` and `"insufficient_credits"` alongside `"subscription_required"`: the system pauses a running monitor when the creating key's cap or the organisation's balance cannot pay, and emails the owner once. `paused_reason` is `null` while active and when you paused it yourself.
+- Monitor webhooks can carry `monitor.paused` (`{ type, monitor_id, paused_reason, paused_at }`), sent once per pause.
+
 ## 2.13.0
 
 - New `valyu.monitor` namespace for the Monitor API: standing queries that new papers, preprints, clinical trials and patents are scored against. `monitor.create`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `testWebhook` and `rotateWebhookSecret`; `monitor.alerts.list` and `get`; `monitor.feedback.submit`, `get`, `delete` and `list`. `pause(id)` and `resume(id)` are shorthands for `update(id, { active: false })` and `update(id, { active: true })`. Options are camelCase and are sent as the API's snake_case; responses keep the API's field names.
