@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.13.0
 
 - New `valyu.monitor` namespace for the Monitor API: standing queries that new papers, preprints, clinical trials and patents are scored against. `monitor.create`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `testWebhook` and `rotateWebhookSecret`; `monitor.alerts.list` and `get`; `monitor.feedback.submit`, `get`, `delete` and `list`. `pause(id)` and `resume(id)` are shorthands for `update(id, { active: false })` and `update(id, { active: true })`. Options are camelCase and are sent as the API's snake_case; responses keep the API's field names.
 - A monitor's features are independent and each is `null` when off: `digest` (`{ every, at, timezone, days }`) batches matches on a schedule instead of delivering each as it happens, and `deepResearch` (`{ mode, query, settings }`) runs DeepResearch on matches. `{}` turns either on with its defaults; on `update`, `null` turns it off and is sent as JSON `null`. Responses carry `digest` (with `next_run_at`) and `deep_research`, each an object or `null`.
