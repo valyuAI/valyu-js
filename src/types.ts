@@ -25,7 +25,7 @@ export interface ValyuOptions {
  * response, and on a thrown RateLimitError once retries are exhausted.
  *
  * `plan`, `limit`, `upgradeUrl` and `contactUrl` are only present on newer
- * API responses — an older server's generic 429 body leaves them undefined.
+ * API responses - an older server's generic 429 body leaves them undefined.
  */
 export interface RateLimitDetail {
   /** Seconds to wait before retrying: the body's retry_after, else the Retry-After header. */
@@ -688,13 +688,13 @@ export interface DeepResearchCreateOptions {
   coverArt?: CoverArt;
   metadata?: Record<string, string | number | boolean>;
   hitl?: HitlConfig; // Human-in-the-loop configuration (not available for batch or instant mode)
-  // Workflow slug to run — the template supplies query/strategy/format. Mutually
+  // Workflow slug to run - the template supplies query/strategy/format. Mutually
   // exclusive with query/input/researchStrategy/reportFormat. Every other option
   // here still applies to a workflow run and overrides the template's value,
   // except tools, which is merged with it.
   workflowId?: string;
   // Values for the workflow's variables. Keys must match the workflow's declared
-  // variables — read them from workflows.get(slug).workflow.variables, since they
+  // variables - read them from workflows.get(slug).workflow.variables, since they
   // differ per workflow.
   workflowParams?: Record<string, any>;
   workflowVersion?: number; // Specific workflow version to run (defaults to current)
@@ -727,9 +727,9 @@ export interface InteractionHistoryEntry {
   interaction_id: string;
   type: InteractionType;
   created_at: number; // When the checkpoint fired (ms)
-  responded_at?: number; // When the user responded (ms) — absent if timed out
+  responded_at?: number; // When the user responded (ms) - absent if timed out
   auto_continued: boolean; // true = timed out, false = user responded
-  response?: Record<string, any>; // The user's response — absent if timed out
+  response?: Record<string, any>; // The user's response - absent if timed out
 }
 
 export interface Progress {
@@ -976,7 +976,7 @@ export interface DeepResearchStatusResponse {
   is_latest?: boolean; // Set when a version was requested: whether it is the head
   // True when success=false because the status endpoint could not be reached
   // after retries (transient gateway/network failure). Retryable and distinct
-  // from a failed task — the report may still be available.
+  // from a failed task - the report may still be available.
   unreachable?: boolean;
 }
 
@@ -1675,7 +1675,7 @@ export interface Workflow {
   deliverables?: WorkflowDeliverable[];
   created_at?: string;
   updated_at?: string;
-  // Template fields — present on detail responses and list with expand=true
+  // Template fields - present on detail responses and list with expand=true
   prompt?: string;
   strategy?: string;
   report_format?: string;

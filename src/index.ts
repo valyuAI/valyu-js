@@ -312,9 +312,9 @@ export class RateLimitError extends Error {
 /**
  * Human-readable text for a 429 body specifically: its `message` (e.g.
  * "Search rate limit reached: ..."), else its `error`, else `fallback`.
- * A 429's `error` is a machine code ("rate_limited"), not the human text —
+ * A 429's `error` is a machine code ("rate_limited"), not the human text -
  * the opposite of bodyErrorText's assumption for every other endpoint,
- * where `error` already IS the human-readable string — so this is kept
+ * where `error` already IS the human-readable string - so this is kept
  * separate rather than changing bodyErrorText itself.
  */
 function rateLimitErrorText(data: any, fallback: string): string {
@@ -1359,7 +1359,7 @@ export class Valyu {
    * Validates a date bound: a bare date (YYYY-MM-DD) or a full ISO-8601 datetime.
    *
    * The API accepts a sub-day timestamp on startDate/endDate whenever
-   * historicalCache is true — that is how an intraday point-in-time cutoff is
+   * historicalCache is true - that is how an intraday point-in-time cutoff is
    * expressed, and without it a backtest can only be pinned to a whole day. This
    * validator used to accept YYYY-MM-DD only, so the SDK rejected those requests
    * before they were ever sent, and no JS caller could run a sub-day backtest.
@@ -2078,7 +2078,7 @@ export class Valyu {
    * @param options.search.excludedSources - Array of source types to exclude (e.g., ["web", "patent"])
    * @param options.search.startDate - Start date filter in ISO format (YYYY-MM-DD)
    * @param options.search.endDate - End date filter in ISO format (YYYY-MM-DD)
-   * @param options.search.historicalCache - When true and a date range is set, searches return the newest cached snapshot inside the range instead of the latest crawl. Locked for the whole research run — the agent cannot toggle it mid-research
+   * @param options.search.historicalCache - When true and a date range is set, searches return the newest cached snapshot inside the range instead of the latest crawl. Locked for the whole research run - the agent cannot toggle it mid-research
    * @param options.search.category - Category filter for search results
    */
   private async _deepresearchCreate(
@@ -2141,7 +2141,7 @@ export class Valyu {
         if (explicitMode) payload.mode = explicitMode;
         if (options.outputFormats) payload.output_formats = options.outputFormats;
 
-        // Per-run options are as valid on a workflow run as on a freeform one —
+        // Per-run options are as valid on a workflow run as on a freeform one -
         // the template only supplies the freeform fields.
         Object.assign(payload, buildSharedFields(options));
 
@@ -2184,7 +2184,7 @@ export class Valyu {
         output_formats: options.outputFormats || ["markdown"],
       };
 
-      // Freeform-only fields — a workflow template supplies these instead
+      // Freeform-only fields - a workflow template supplies these instead
       if (options.strategy) payload.strategy = options.strategy;
       if (options.researchStrategy)
         payload.research_strategy = options.researchStrategy;
@@ -2268,7 +2268,7 @@ export class Valyu {
           // A 304 we did not ask for has nothing to reuse.
           lastError = "HTTP 304 without a cached response";
         } else if (TRANSIENT_STATUS_CODES.has(response.status)) {
-          // Gateway/rate-limit/server blip — the task is unaffected.
+          // Gateway/rate-limit/server blip - the task is unaffected.
           lastError = `HTTP ${response.status}`;
         } else {
           const contentType = String(
@@ -2287,7 +2287,7 @@ export class Valyu {
           if (!isJsonObject) {
             lastError = `non-JSON/empty status response (HTTP ${response.status}, content-type: ${contentType || "none"})`;
           } else if (response.status >= 400) {
-            // Definitive error response (e.g. 4xx) — terminal, not transient.
+            // Definitive error response (e.g. 4xx) - terminal, not transient.
             return {
               status: {
                 success: false,
@@ -2311,7 +2311,7 @@ export class Valyu {
           }
         }
       } catch (e: any) {
-        // Network errors / timeouts — no HTTP response was received.
+        // Network errors / timeouts - no HTTP response was received.
         lastError = e?.message || String(e);
       }
 
@@ -2358,7 +2358,7 @@ export class Valyu {
   /**
    * Retry an axios-based call when it is rejected by a 429. A 429 means the
    * request was never accepted (and never billed), so retrying it is always
-   * safe — unlike retrying after a timeout, where it's unknown whether the
+   * safe - unlike retrying after a timeout, where it's unknown whether the
    * request landed server-side.
    *
    * Honors the body's retry_after, falling back to the Retry-After header,
@@ -2438,7 +2438,7 @@ export class Valyu {
         await this._deepresearchPollStatus(taskId);
 
       if (!status.success) {
-        // A transiently unreachable status endpoint is not a task failure —
+        // A transiently unreachable status endpoint is not a task failure -
         // keep polling within maxWaitTime, since the task may well be running
         // (or already completed) server-side.
         if (status.unreachable) {
