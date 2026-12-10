@@ -3,7 +3,7 @@ import { Valyu } from "../src/index";
 /**
  * startDate / endDate accept a full ISO-8601 datetime, not just YYYY-MM-DD.
  *
- * The API accepts a sub-day timestamp whenever historicalCache is true — that is
+ * The API accepts a sub-day timestamp whenever historicalCache is true - that is
  * how an intraday point-in-time cutoff is expressed. This SDK used to validate
  * against /^\d{4}-\d{2}-\d{2}$/ and reject the datetime form BEFORE sending, so
  * no JS caller could run a sub-day backtest at all, while valyu-py (which does no

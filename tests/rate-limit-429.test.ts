@@ -1,7 +1,7 @@
 /**
  * Automatic retry and structured detail for the API's 429 rate-limit
  * response. A 429 means the request was never accepted, so retrying it is
- * always safe — unlike retrying after a timeout, where it's unknown whether
+ * always safe - unlike retrying after a timeout, where it's unknown whether
  * the request landed server-side.
  */
 

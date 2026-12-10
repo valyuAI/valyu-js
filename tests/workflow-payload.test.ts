@@ -2,8 +2,8 @@
  * Tests that a workflow run sends the same per-run options a freeform run does.
  *
  * The workflow template supplies the freeform fields (prompt, strategy, report
- * format). Everything else — deliverables, search, previousReports, hitl, urls,
- * files, mcpServers, brandCollectionId — is a per-run concern the API accepts
+ * format). Everything else - deliverables, search, previousReports, hitl, urls,
+ * files, mcpServers, brandCollectionId - is a per-run concern the API accepts
  * either way, so it must reach the wire rather than being dropped when
  * workflowId is set.
  */

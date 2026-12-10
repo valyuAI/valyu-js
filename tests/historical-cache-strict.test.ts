@@ -1,12 +1,12 @@
 import { Valyu } from "../src/index";
 
 /**
- * historical_cache_strict — per-request point-in-time strictness.
+ * historical_cache_strict - per-request point-in-time strictness.
  *
  * The API has accepted this on /deepsearch and /contents for some time, but no
  * SDK exposed it. This SDK builds its payload by explicitly picking known
  * fields, so an unrecognised option was silently DROPPED: a caller could set
- * strict "only", get no error, and have the request go out as "prefer" — a
+ * strict "only", get no error, and have the request go out as "prefer" - a
  * backtest believing it was leak-safe when it was not. These tests pin the
  * wiring so it cannot regress to that state.
  */
@@ -62,7 +62,7 @@ describe("historicalCacheStrict", () => {
     await valyu.search("fed rate decision", { historicalCache: true });
 
     expect(post.mock.calls[0][1]).not.toHaveProperty("historical_cache_strict");
-    // historicalCache itself must still be sent — guards against a copy/paste
+    // historicalCache itself must still be sent - guards against a copy/paste
     // regression that drops both.
     expect(post.mock.calls[0][1].historical_cache).toBe(true);
   });

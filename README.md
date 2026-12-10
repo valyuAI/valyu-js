@@ -30,7 +30,7 @@ for (const result of response.results) {
 }
 ```
 
-Get **$10 free credits** when you sign up at [platform.valyu.ai](https://platform.valyu.ai). No credit card required.
+Get **free credits** when you sign up at [platform.valyu.ai](https://platform.valyu.ai). No credit card required.
 
 ## APIs
 
@@ -388,6 +388,155 @@ await valyu.workflows.create({
 
 </details>
 
+### Monitor
+
+A monitor is a standing query. Valyu scores every new paper, preprint, clinical trial and patent from the sources you choose against it, and a match becomes an alert that can go to a signed webhook or email, return structured JSON, or start a DeepResearch task. Monitor is available on every plan until 1 January 2027, billed in credits; from then it needs a subscription plan. Creating a monitor, or turning research or JSON output on, needs an API key without a spend cap.
+
+A monitor has three independent features, each off (`null`) unless you set it:
+
+- `digest`: when you hear about matches. Off: each match as it happens. On: matches are batched and delivered on a schedule, `{ every: "day" | "week" | "month", at: "HH:00", timezone, days }`. `{}` is a daily digest at 09:00 UTC.
+- `deepResearch`: run a DeepResearch task on matches, `{ mode, query, settings }`. `{}` turns it on with the defaults. Without a digest one task runs per match; with one, one task per digest.
+- `extract`: read each match into your JSON Schema (below).
+
+On `update`, `digest: null` or `deepResearch: null` turns that feature off.
+
+Pin `sources` to what you need: a monitor is charged daily per source (arxiv 40 credits, pubmed 20, every other source 5), and leaving `sources` out watches all 8 for 90 credits a day.
+
+```typescript
+const created = await valyu.monitor.create({
+  query: "in vivo CRISPR base editing",
+  name: "CRISPR delivery",
+  sources: ["arxiv", "pubmed", "biorxiv"],
+  webhookUrl: "https://example.com/hooks/valyu",
+});
+
+if (created.success && created.monitor) {
+  // The signing secret is returned once. Store it.
+  const { id, webhook_secret } = created.monitor;
+  console.log(id, webhook_secret);
+
+  // A weekly digest on Mondays and Thursdays, with a fast DeepResearch report per digest
+  await valyu.monitor.update(id, {
+    digest: { every: "week", days: [1, 4], at: "09:00", timezone: "Europe/London" },
+    deepResearch: { mode: "fast" },
+  });
+
+  // Back to alerts only, each as it happens
+  await valyu.monitor.update(id, { digest: null, deepResearch: null });
+
+  // Pull alerts, newest first
+  const { alerts = [] } = await valyu.monitor.alerts.list({ monitorId: id, limit: 20 });
+
+  // Tell the monitor how a match did
+  if (alerts.length > 0) {
+    await valyu.monitor.feedback.submit(alerts[0].id, { isMatch: false, feedback: "Only a passing mention." });
+  }
+
+  // Stop and restart matching
+  await valyu.monitor.pause(id);
+  await valyu.monitor.resume(id);
+} else {
+  console.error(created.code, created.httpStatus, created.error); // e.g. "monitor_exists", "subscription_required"
+}
+```
+
+#### JSON output
+
+Give a monitor an `extract.schema` (a JSON Schema with `"type": "object"` or `"array"` at the top) and every match is read into it. The result is on the alert and the webhook as `extracted`. It costs 2 credits per match and cannot be combined with `deepResearch` or a `digest`.
+
+```typescript
+const trials = await valyu.monitor.create({
+  query: "Phase 3 trials of GLP-1 drugs",
+  sources: ["clinicaltrials"],
+  extract: {
+    schema: {
+      type: "object",
+      properties: {
+        sponsor: { type: "string" },
+        drug: { type: "string" },
+        enrollment: { type: "integer", nullable: true },
+      },
+    },
+  },
+});
+
+if (trials.success && trials.monitor) {
+  const { alerts: matches = [] } = await valyu.monitor.alerts.list({ monitorId: trials.monitor.id });
+  console.log(matches[0]?.extracted); // { sponsor: "...", drug: "...", enrollment: 450 }
+} else {
+  console.error(trials.code, trials.error);
+}
+```
+
+#### Clinical trials and patents
+
+Clinical trial alerts also carry `alert.clinical_trial`: `nct_id`, `is_new` (a new registration or an update), `overall_status`, `phases`, `enrollment`, `has_results` and `changes` (each tracked field that moved since the trial's previous revision, with `from` and `to`). One alert is one registry revision, so a study can alert more than once. Patent alerts carry `alert.patent`: `patent_uid`, `patent_number`, `kind_code`, `assignee`, `filing_date` and `ipc`. Clinical trials arrive daily, US patents weekly on Tuesdays and European patents on Wednesdays.
+
+#### Webhook payloads
+
+Each delivery is a JSON body with a `type`:
+
+| `type` | Body |
+|---|---|
+| `monitor.alert` | `{ type, monitor_id, alert }`, one per match |
+| `monitor.digest` | `{ type, monitor_id, deepresearch_id, alerts }`, one per digest run; `deepresearch_id` is `null` when research is off |
+| `monitor.test` | `{ type, monitor_id, sent_at }`, from `monitor.testWebhook(id)` |
+
+Deliveries are at least once, so the same event can arrive twice: dedupe on the `webhook-id` header.
+
+#### Verifying webhooks
+
+Each webhook is signed twice over the same raw body: Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and Valyu headers (`X-Valyu-Timestamp`, `X-Valyu-Signature`). `verifyMonitorWebhook` checks them from the raw body and the request headers in one call:
+
+```typescript
+import express from "express";
+import { verifyMonitorWebhook } from "valyu-js";
+
+const app = express();
+
+app.post("/hooks/valyu", express.raw({ type: "application/json" }), (req, res) => {
+  // req.body is the raw Buffer. Verify before you parse it.
+  if (!verifyMonitorWebhook(req.body, req.headers, webhookSecret)) {
+    return res.sendStatus(401); // wrong or missing signature, or a timestamp more than 5 minutes old
+  }
+  const event = JSON.parse(req.body.toString("utf8"));
+  res.sendStatus(204);
+});
+```
+
+It accepts Node's `req.headers` or a Web `Headers` object, and never throws: anything it cannot verify returns `false`. To check one signature scheme from individual header values, use `verifyMonitorWebhookSignature(rawBody, signature, timestamp, secret, { webhookId })`. Standard Webhooks libraries also accept the `webhook_secret` as it is.
+
+Failed calls return `success: false` with `error` (readable, ending with the API's `hint` on what to do), and `code`, `httpStatus`, `hint`, `retryable`, `requestId`, `fieldErrors` and `recovery` when the API sent them. Branch on `code`. From 1 January 2027, every Monitor call (`create` and `resume` included) returns HTTP 403 `subscription_required` for an organisation without a subscription plan, with `recovery.upgrade_url` to subscribe. An option key the SDK does not know (such as `monitor_id` for `monitorId`) fails the same way, before any request is sent.
+
+When the system pauses a monitor, it sets `active: false` and `paused_reason` (from 1 January 2027, `"subscription_required"` for an organisation without a subscription plan). `paused_reason` is `null` while the monitor is active and when you paused it yourself. Fix the cause, then `monitor.resume(id)`.
+
+`monitor.testWebhook(id)` returns `{ success, delivered, receiver_status_code, receiver_error }`: `success` is about the call, the rest is how your receiver answered.
+
+If a retried `create` returns `monitor_exists`, the first call succeeded: the secret was only in its response, so call `monitor.rotateWebhookSecret(recovery.monitor_id)` to get a new one.
+
+<details>
+<summary>All Monitor methods</summary>
+
+| Method | Description |
+|---|---|
+| `monitor.create(options)` | Create a monitor |
+| `monitor.list(options?)` | List monitors, newest first |
+| `monitor.get(id)` | Read one monitor |
+| `monitor.update(id, options)` | Change a monitor (only the fields you send) |
+| `monitor.delete(id)` | Delete a monitor |
+| `monitor.pause(id)` | Pause a monitor (`update(id, { active: false })`) |
+| `monitor.resume(id)` | Resume a paused monitor (`update(id, { active: true })`) |
+| `monitor.testWebhook(id)` | Send a signed test event to the monitor's webhook |
+| `monitor.rotateWebhookSecret(id)` | Replace the signing secret |
+| `monitor.alerts.list(options?)` | List alerts (filter by monitor, status, time) |
+| `monitor.alerts.get(id)` | Read one alert |
+| `monitor.feedback.submit(alertId, options)` | Say how a match did |
+| `monitor.feedback.get(alertId)` | Read the feedback for an alert |
+| `monitor.feedback.delete(alertId)` | Remove the feedback for an alert |
+| `monitor.feedback.list(monitorId, options?)` | List a monitor's feedback |
+
+</details>
+
 ### Data Sources
 
 List available data sources programmatically.
@@ -433,7 +582,7 @@ Search, answer and DeepResearch responses may also carry non-fatal `warnings` (`
 
 ## Rate Limiting
 
-The API returns `429` when a request exceeds your plan's rate limit. The SDK retries `search()`, `contents()`, `answer()`, `deepresearch.create()`, `batch.create()` and `batch.addTasks()` automatically on a `429` — these requests are never accepted when rate-limited, so a retry is always safe. Retries wait for the amount of time the server asks for (capped at 60 seconds per attempt).
+The API returns `429` when a request exceeds your plan's rate limit. The SDK retries `search()`, `contents()`, `answer()`, `deepresearch.create()`, `monitor.create()`, `batch.create()` and `batch.addTasks()` automatically on a `429`. These requests are never accepted when rate-limited, so a retry is always safe. Retries wait for the amount of time the server asks for (capped at 60 seconds per attempt).
 
 ```typescript
 // Default: up to 2 automatic retries. Set 0 to disable.

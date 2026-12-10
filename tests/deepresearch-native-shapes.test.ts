@@ -45,7 +45,7 @@ describe("itemized golden shapes", () => {
     const status: DeepResearchStatusResponse = { success: true, ...golden.body };
     expect(status.deepresearch_id).toBeDefined();
     // The placeholder status string ("s") is not a real status: it must still be usable, not
-    // undefined and not throw — this is what keeps a caller's wait()-style loop from breaking
+    // undefined and not throw - this is what keeps a caller's wait()-style loop from breaking
     // on a status value introduced after this SDK shipped.
     expect(status.status).toBeDefined();
   });
