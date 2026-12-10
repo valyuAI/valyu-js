@@ -4238,9 +4238,7 @@ export class Valyu {
    * The response carries `webhook_secret` when you set `webhookUrl`; it is shown once.
    * By default each match is delivered as it happens and no research runs. Set `digest` to batch
    * matches on a schedule, and `deepResearch` (`{}` for the defaults) to run DeepResearch on them.
-   * Any API key can create one; its charges count against the creating key's spend cap. A 402 with
-   * `code` `"spend_cap_reached"` or `"insufficient_credits"` means the key or the organisation cannot
-   * pay today's charge: raise the key's spend cap or top up.
+   * Creating a monitor, or turning research or JSON output on, needs an API key without a spend cap.
    * @param options - query, and optionally name, sources, active, webhookUrl, pauseAt, emailAlerts, emailRecipients, digest, deepResearch, extract
    */
   private async _monitorCreate(
@@ -4322,8 +4320,6 @@ export class Valyu {
 
   /**
    * Monitor: Resume a paused monitor. A `pause_at` that has already passed is cleared, so it does not pause again at once.
-   * Fails with HTTP 402 and `code` `"spend_cap_reached"` or `"insufficient_credits"` when the key that created the monitor
-   * or the organisation cannot pay today's charge: raise the key's spend cap or top up, then resume again.
    */
   private async _monitorResume(monitorId: string): Promise<MonitorResponse> {
     return this._monitorUpdate(monitorId, { active: true });

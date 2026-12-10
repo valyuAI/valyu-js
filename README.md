@@ -390,7 +390,7 @@ await valyu.workflows.create({
 
 ### Monitor
 
-A monitor is a standing query. Valyu scores every new paper, preprint, clinical trial and patent from the sources you choose against it, and a match becomes an alert that can go to a signed webhook or email, return structured JSON, or start a DeepResearch task. Monitor is available on every plan until 1 January 2027, billed in credits; from then it needs a subscription plan. It works with any API key. A monitor's charges count against the spend cap of the key that created it, so a budget-capped key is the simplest way to bound what a monitor can spend.
+A monitor is a standing query. Valyu scores every new paper, preprint, clinical trial and patent from the sources you choose against it, and a match becomes an alert that can go to a signed webhook or email, return structured JSON, or start a DeepResearch task. Monitor is available on every plan until 1 January 2027, billed in credits; from then it needs a subscription plan. Creating a monitor, or turning research or JSON output on, needs an API key without a spend cap.
 
 A monitor has three independent features, each off (`null`) unless you set it:
 
@@ -481,7 +481,6 @@ Each delivery is a JSON body with a `type`:
 | `monitor.alert` | `{ type, monitor_id, alert }`, one per match |
 | `monitor.digest` | `{ type, monitor_id, deepresearch_id, alerts }`, one per digest run; `deepresearch_id` is `null` when research is off |
 | `monitor.test` | `{ type, monitor_id, sent_at }`, from `monitor.testWebhook(id)` |
-| `monitor.paused` | `{ type, monitor_id, paused_reason, paused_at }`, once when the system pauses the monitor because its key's spend cap or the organisation's balance cannot pay |
 
 Deliveries are at least once, so the same event can arrive twice: dedupe on the `webhook-id` header.
 
@@ -507,9 +506,9 @@ app.post("/hooks/valyu", express.raw({ type: "application/json" }), (req, res) =
 
 It accepts Node's `req.headers` or a Web `Headers` object, and never throws: anything it cannot verify returns `false`. To check one signature scheme from individual header values, use `verifyMonitorWebhookSignature(rawBody, signature, timestamp, secret, { webhookId })`. Standard Webhooks libraries also accept the `webhook_secret` as it is.
 
-Failed calls return `success: false` with `error` (readable, ending with the API's `hint` on what to do), and `code`, `httpStatus`, `hint`, `retryable`, `requestId`, `fieldErrors` and `recovery` when the API sent them. Branch on `code`. `create` and `resume` return HTTP 402 when today's charge cannot be paid: `spend_cap_reached` means the key that created the monitor hit its spend cap (raise the cap, or use a key with room), and `insufficient_credits` means the organisation is out of credits (top up). From 1 January 2027, every Monitor call (`create` and `resume` included) returns HTTP 403 `subscription_required` for an organisation without a subscription plan, with `recovery.upgrade_url` to subscribe. An option key the SDK does not know (such as `monitor_id` for `monitorId`) fails the same way, before any request is sent.
+Failed calls return `success: false` with `error` (readable, ending with the API's `hint` on what to do), and `code`, `httpStatus`, `hint`, `retryable`, `requestId`, `fieldErrors` and `recovery` when the API sent them. Branch on `code`. From 1 January 2027, every Monitor call (`create` and `resume` included) returns HTTP 403 `subscription_required` for an organisation without a subscription plan, with `recovery.upgrade_url` to subscribe. An option key the SDK does not know (such as `monitor_id` for `monitorId`) fails the same way, before any request is sent.
 
-When the system pauses a monitor for the same reasons, it sets `active: false` and `paused_reason` (`"spend_cap_reached"` or `"insufficient_credits"`, and from 1 January 2027 `"subscription_required"` for an organisation without a subscription plan), sends one `monitor.paused` webhook and emails the owner once. `paused_reason` is `null` while the monitor is active and when you paused it yourself. Fix the cause, then `monitor.resume(id)`.
+When the system pauses a monitor, it sets `active: false` and `paused_reason` (from 1 January 2027, `"subscription_required"` for an organisation without a subscription plan). `paused_reason` is `null` while the monitor is active and when you paused it yourself. Fix the cause, then `monitor.resume(id)`.
 
 `monitor.testWebhook(id)` returns `{ success, delivered, receiver_status_code, receiver_error }`: `success` is about the call, the rest is how your receiver answered.
 

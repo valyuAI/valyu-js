@@ -2405,9 +2405,8 @@ export interface MonitorDeepResearch {
 }
 
 /**
- * Why the system paused a monitor: the creating key's spend cap or the organisation's
- * balance cannot pay its charges, or (from 1 January 2027) the organisation has no subscription
- * plan. Open, so a reason the API adds later still type checks.
+ * Why the system paused a monitor, such as (from 1 January 2027) the organisation having no
+ * subscription plan. Open, so a reason the API adds later still type checks.
  */
 export type MonitorPausedReason = OpenString<"spend_cap_reached" | "insufficient_credits" | "subscription_required">;
 
@@ -2421,10 +2420,9 @@ export interface Monitor {
   webhook_url: string | null;
   pause_at?: string | null;
   /**
-   * Set only when the system paused the monitor because the key that created it hit its
-   * spend cap (`"spend_cap_reached"`) or the organisation ran out of credits
-   * (`"insufficient_credits"`), or, from 1 January 2027, the organisation has no subscription plan
-   * (`"subscription_required"`). `null` while active and when you paused it yourself.
+   * Set only when the system paused the monitor, for example `"subscription_required"` from
+   * 1 January 2027 for an organisation without a subscription plan. `null` while active and when
+   * you paused it yourself.
    */
   paused_reason?: MonitorPausedReason | null;
   email_alerts?: boolean;
