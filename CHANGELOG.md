@@ -30,6 +30,11 @@
 ## 2.12.4
 
 - Workflows: the verify tier is set on each verify step in the workflow, not per run. The `tier` option of `workflows.runs.start` and `workflows.runs.estimate` is deprecated. It is still accepted, the SDK logs a warning once and does not send it.
+## 2.12.4
+
+- Monitor triggers for graph workflows: `workflows.activations`. A workflow with `triggers` blocks starts one run for each match of its monitors. Methods: `create`, `get`, `update`, `delete`, `on`, `off`, `diff`, `events`, `test`, `list` and `previewTriggers`. `test()` starts a real, paid run, so its `confirm` option must be `true`. `update()` clears the daily cap with `dailyCap: null`.
+- New exported types: `WorkflowTriggerBlock`, `WorkflowActivation`, `WorkflowActivationEvent`, `WorkflowActivationStatus`, `WorkflowActivationEventStatus`, `WorkflowBlockDiff` and the option types of each method. `WorkflowDefinition` has an optional `triggers` field.
+- Monitor triggers are not on production until the monitor release is announced.
 
 ## 2.12.3
 

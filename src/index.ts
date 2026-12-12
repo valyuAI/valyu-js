@@ -1,4 +1,12 @@
 import type {
+  WorkflowActivation,
+  WorkflowActivationCreateOptions,
+  WorkflowActivationEvent,
+  WorkflowActivationEventsOptions,
+  WorkflowActivationTestOptions,
+  WorkflowActivationUpdateOptions,
+  WorkflowBlockDiff,
+  WorkflowTriggerPreviewOptions,
   WorkflowApiResult,
   WorkflowCheckpointApproveOptions,
   WorkflowDefinition,
@@ -1187,6 +1195,29 @@ export class Valyu {
       runNow: (scheduleId: string, options?: { idempotencyKey?: string }) => Promise<WorkflowApiResult<{ run_id: string; schedule: WorkflowSchedule }>>;
       delete: (scheduleId: string) => Promise<WorkflowApiResult<{ id: string; deleted: boolean }>>;
     };
+    /** Monitor triggers: turn the triggers of a saved workflow on and off, read the matches, run a test. */
+    activations: {
+      /** List the monitor triggers of your organisation. */
+      list: (options?: { limit?: number; cursor?: string }) => Promise<WorkflowApiResult<{ activations: WorkflowActivation[]; next_cursor?: string }>>;
+      /** Create the trigger of a saved workflow and turn it on (`enabled: false` saves it off). It needs a subscription plan and an API key with no budget cap. */
+      create: (name: string, options?: WorkflowActivationCreateOptions) => Promise<WorkflowApiResult<WorkflowActivation>>;
+      get: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<WorkflowActivation>>;
+      /** Move to another version, set or clear the daily cap, or change the run options. Send only what changes. */
+      update: (name: string, options: WorkflowActivationUpdateOptions) => Promise<WorkflowApiResult<WorkflowActivation>>;
+      /** Delete the trigger and its monitors. Past runs stay. */
+      delete: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ id: string; deleted: boolean }>>;
+      /** Turn the trigger on. After an automatic pause, this starts the counts again. */
+      on: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<WorkflowActivation>>;
+      off: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<WorkflowActivation>>;
+      /** Free. The trigger blocks that a move to `version` would add, change, remove or keep. */
+      diff: (name: string, version: number, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ workflow: { name: string; version: number }; diff: WorkflowBlockDiff }>>;
+      /** The matches of the last 14 days, newest first. */
+      events: (name: string, options?: WorkflowActivationEventsOptions) => Promise<WorkflowApiResult<{ events: WorkflowActivationEvent[]; next_cursor?: string }>>;
+      /** Start ONE REAL, PAID run from a sample. `confirm: true` is required. A test run does not count toward the daily cap. */
+      test: (name: string, options: WorkflowActivationTestOptions) => Promise<WorkflowApiResult<{ run_id: string; activation: WorkflowActivation }>>;
+      /** Free. Check the trigger blocks of a definition, or of a saved name and version. An answer with `ok: false` lists the errors. */
+      previewTriggers: (options: WorkflowTriggerPreviewOptions) => Promise<WorkflowApiResult<{ ok: boolean; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; blocks: any[]; schema: Record<string, any> | null; properties: any[]; omitted: any[]; size: { chars: number; limit: number } }>>;
+    };
     uploads: {
       /** Sign an upload URL for a large file input. */
       sign: (options: WorkflowUploadSignOptions) => Promise<WorkflowApiResult<{ upload_id: string; url: string; method: string; headers: Record<string, string>; expires_at: string }>>;
@@ -1362,6 +1393,23 @@ export class Valyu {
         resume: (id) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/resume`, { body: {} }),
         runNow: (id, o = {}) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/run-now`, { body: {}, idempotencyKey: o.idempotencyKey }),
         delete: (id) => this._wf("DELETE", `/workflows/schedules/${encodeURIComponent(id)}`),
+      };
+      activations: {
+        list: (o = {}) => this._wf("GET", "/workflows/activations", { query: { limit: o.limit, cursor: o.cursor } }),
+        create: (name, o = {}) => this._wf("POST", this._wfActivationPath(name), { body: this._wfActivationBody(o) }),
+        get: (name, o = {}) => this._wf("GET", this._wfActivationPath(name), { query: { owner_org: o.ownerOrg } }),
+        update: (name, o) => this._wf("PATCH", this._wfActivationPath(name), { query: { owner_org: o.ownerOrg }, body: this._wfActivationBody(o) }),
+        delete: (name, o = {}) => this._wf("DELETE", this._wfActivationPath(name), { query: { owner_org: o.ownerOrg } }),
+        on: (name, o = {}) => this._wf("POST", this._wfActivationPath(name, "/on"), { query: { owner_org: o.ownerOrg }, body: {} }),
+        off: (name, o = {}) => this._wf("POST", this._wfActivationPath(name, "/off"), { query: { owner_org: o.ownerOrg }, body: {} }),
+        diff: (name, version, o = {}) => this._wf("GET", this._wfActivationPath(name, "/diff"), { query: { version, owner_org: o.ownerOrg } }),
+        events: (name, o = {}) => this._wf("GET", this._wfActivationPath(name, "/events"), { query: { status: o.status, limit: o.limit, cursor: o.cursor, owner_org: o.ownerOrg } }),
+        test: (name, o) => this._wf("POST", this._wfActivationPath(name, "/test"), {
+          query: { owner_org: o.ownerOrg },
+          body: { sample: o.sample, confirm: o.confirm, ...(o.block !== undefined ? { block: o.block } : {}) },
+          idempotencyKey: o.idempotencyKey,
+        }),
+        previewTriggers: (o) => this._wf("POST", "/workflows/validate/triggers", { body: { ...(o.definition !== undefined ? { definition: o.definition } : {}), ...(o.name !== undefined ? { name: o.name } : {}), ...(o.version !== undefined ? { version: o.version } : {}) } }),
       },
       uploads: {
         sign: (o) => this._wf("POST", "/workflows/uploads", { body: { filename: o.filename, media_type: o.mediaType, size: o.size } }),
@@ -4146,6 +4194,25 @@ export class Valyu {
     }
   }
 
+  /** The path of the activation routes of one workflow. */
+  private _wfActivationPath(name: string, tail = ""): string {
+    return `/workflows/${encodeURIComponent(name)}/activation${tail}`;
+  }
+
+  /** The body of activation create and update. A field that you leave out is not sent. `dailyCap: null` and `webhookUrl: null` are sent as null. */
+  private _wfActivationBody(o: WorkflowActivationCreateOptions | WorkflowActivationUpdateOptions): Record<string, any> {
+    const body: Record<string, any> = {};
+    if (o.version !== undefined) body.version = o.version;
+    if ("enabled" in o && o.enabled !== undefined) body.enabled = o.enabled;
+    if (o.dailyCap !== undefined) body.daily_cap = o.dailyCap;
+    if (o.modules !== undefined) body.modules = o.modules;
+    if (o.runName !== undefined) body.run_name = o.runName;
+    if (o.allowPublish !== undefined) body.allow_publish = o.allowPublish;
+    if (o.allowUltrasearch !== undefined) body.allow_ultrasearch = o.allowUltrasearch;
+    if (o.webhookUrl !== undefined) body.webhook_url = o.webhookUrl;
+    return body;
+  }
+
   /** The body of run start and run estimate. */
   private _wfRunBody(o: WorkflowRunOptions): Record<string, any> {
     const body: Record<string, any> = { workflow: o.workflow };
@@ -4796,6 +4863,17 @@ export type {
   WorkflowForkOptions,
   WorkflowInputDef,
   WorkflowIssue,
+  WorkflowTriggerBlock,
+  WorkflowActivation,
+  WorkflowActivationCreateOptions,
+  WorkflowActivationEvent,
+  WorkflowActivationEventsOptions,
+  WorkflowActivationEventStatus,
+  WorkflowActivationStatus,
+  WorkflowActivationTestOptions,
+  WorkflowActivationUpdateOptions,
+  WorkflowBlockDiff,
+  WorkflowTriggerPreviewOptions,
   WorkflowMcpCredential,
   WorkflowMcpServer,
   WorkflowOutputEntry,
