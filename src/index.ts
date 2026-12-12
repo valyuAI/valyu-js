@@ -120,6 +120,10 @@ import {
 
 const SDK_VERSION = "2.13.1";
 
+
+// The run-level `tier` option is deprecated. Warn once per process.
+let workflowRunTierWarned = false;
+
 const ANSWER_DEPRECATION_MESSAGE =
   "Valyu.answer() is deprecated and stops working on 2026-12-17. Use DeepResearch with mode: 'instant' (valyu.deepresearch.create({ query, mode: 'instant' })) or search(). Migration guide: https://docs.valyu.ai/api-reference/endpoint/answer#migrate-from-answer";
 let answerDeprecationWarned = false;
@@ -4149,7 +4153,10 @@ export class Valyu {
     if (o.ownerOrg !== undefined) body.owner_org = o.ownerOrg;
     if (o.inputs !== undefined) body.inputs = o.inputs;
     if (o.modules !== undefined) body.modules = o.modules;
-    if (o.tier !== undefined) body.tier = o.tier;
+    if (o.tier !== undefined && !workflowRunTierWarned) {
+      workflowRunTierWarned = true;
+      console.warn("tier is set on each verify step in the workflow; this argument is ignored");
+    }
     if (o.name !== undefined) body.name = o.name;
     if (o.allowPublish !== undefined) body.allow_publish = o.allowPublish;
     if (o.allowUltrasearch !== undefined) body.allow_ultrasearch = o.allowUltrasearch;

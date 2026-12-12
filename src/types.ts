@@ -2168,6 +2168,10 @@ export interface WorkflowRunOptions {
    */
   inputs?: Record<string, any>;
   modules?: Record<string, boolean>;
+  /**
+   * @deprecated The tier is set on each verify step in the workflow. This option is
+   * ignored (a warning is logged once) and is not sent.
+   */
   tier?: WorkflowRunTier;
   /** The label of the run. */
   name?: string;

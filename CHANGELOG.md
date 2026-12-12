@@ -27,6 +27,9 @@
 - Workflow loops: a definition can have `loops`. A loop repeats 1 to 5 steps, 2 to 5 rounds, and stops early on `until` (a test on `output_data`, or a verify step). `carry` passes the data of the round before. New types `WorkflowLoop`, `WorkflowLoopUntil`, `WorkflowLoopCarry`, `WorkflowRunLoopView` and `WorkflowStepLoopMark`. A run read has `loops`, each run step can have `loop` and `skip_reason`, and `WorkflowEstimate` has `loops`.
 - Workflow loops: `carry[step].previous` is one ref or a list of 1 to 3 refs with no repeat. A ref is `<step>.output_data`, `<step>.report` (the report of a research body step) or `<verify step>.findings` (what a verify step found, as a JSON file with `corrections` and `open_questions`). For a verify loop, carry `["<step>.report", "<loop>_until.findings"]`. `WorkflowLoopCarry.previous` is `string | string[]`.
 - Workflow output steps: `WorkflowOutputType` has `"pdf"`. A `pdf` output step (`program: "agent"`) lays out the bound reports as a PDF and needs at least one report input. `instructions` is optional for it. Read the file with the ref `<step>.file`.
+## 2.12.4
+
+- Workflows: the verify tier is set on each verify step in the workflow, not per run. The `tier` option of `workflows.runs.start` and `workflows.runs.estimate` is deprecated. It is still accepted, the SDK logs a warning once and does not send it.
 
 ## 2.12.3
 
