@@ -1,6 +1,6 @@
 {
   "name": "valyu-js",
-  "version": "2.13.1",
+  "version": "2.13.2",
   "description": "Deepsearch API for AI.",
   "files": [
     "dist"

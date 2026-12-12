@@ -409,6 +409,22 @@ await wf.schedules.delete(sched.id);
 
 Every call returns `{ success: true, ...body }` or `{ success: false, error, code, httpStatus, fields, details }`. A failed call does not throw. The `error` text holds the error code and each issue with its `step` and `path`. Run statuses are `queued`, `running`, `awaiting_input`, `completed`, `failed` and `cancelled`. Prices are provisional and can change.
 
+#### Fork, delete, find and share a run
+
+```typescript
+const preview = await wf.runs.forkPreview(runId, { inputs: { company: "Beta" } }); // free: which steps are reused
+await wf.runs.fork(runId, { inputs: { company: "Beta" }, planDigest: preview.plan_digest, idempotencyKey: "fork-1" });
+await wf.runs.findings(runId, "verify_report");   // what a verify step did
+await wf.runs.findTask(taskId);                   // { run_id, step_id, ... }
+await wf.runs.setShare(runId, { public: true });  // the public read-only link
+await wf.runs.delete(runId);                      // a 202 answer: call again after retry_after seconds
+const page = await wf.definitions.listPage({ limit: 10 });  // { definitions, next_cursor }
+```
+
+#### Idempotency and response headers
+
+`runs.start`, `runs.fork`, `runs.retry`, `schedules.create`, `schedules.runNow` and `activations.create` take `idempotencyKey` (sent as `Idempotency-Key`). The same key and request returns the first result and sets `idempotentReplayed: true` on it. A result also has `retryAfter` (seconds) when the API sent `Retry-After`, for example on a 429 or on a run read, and `etag` on a run read. Pass the `etag` back with `runs.get(runId, { ifNoneMatch: etag })`: when the run did not change, you get `{ success: true, notModified: true, etag }`. `runs.wait()` does this for you.
+
 #### Monitor triggers
 
 A definition can hold `triggers`: monitor blocks that start a run for each match. Save a version, then turn the trigger on with `workflows.activations`. A workflow has a schedule or a trigger, never both. Monitor triggers need a subscription plan and an API key with no budget cap.
@@ -419,11 +435,11 @@ definition.triggers = {
 };
 await wf.definitions.save(definition);
 await wf.activations.previewTriggers({ name: "company-brief" });                       // free
-await wf.activations.create("company-brief", { dailyCap: 20, runName: "Paper {title} {date}" }); // on
-await wf.activations.test("company-brief", { sample: { company: "Acme" }, confirm: true });      // one real, paid run
-await wf.activations.events("company-brief", { status: "started" });                    // matches of the last 14 days
-await wf.activations.update("company-brief", { dailyCap: null });                       // clear the cap
-await wf.activations.off("company-brief");                                              // also: on, diff, get, list, delete
+const act = await wf.activations.create({ workflow: "company-brief", dailyCap: 20, runName: "Paper {title} {date}" }); // on
+await wf.activations.test(act.id, { sample: { company: "Acme" }, confirm: true });       // one real, paid run
+await wf.activations.events(act.id, { status: "started" });                              // matches of the last 14 days
+await wf.activations.update(act.id, { dailyCap: null });                                 // clear the cap
+await wf.activations.pause(act.id);                                                      // also: resume, on, off, diff, get, list, delete
 ```
 
 #### Task templates (deprecated)

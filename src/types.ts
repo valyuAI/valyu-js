@@ -2097,6 +2097,8 @@ export interface WorkflowIssue {
 /** The fields every graph workflow call adds when it fails. */
 export interface WorkflowApiError {
   success: false;
+  /** `Retry-After` in seconds, when the API sent it (every 429 has it). */
+  retryAfter?: number;
   error: string;
   /** For example `workflow_definition.version_conflict`. */
   code?: string;
@@ -2111,8 +2113,20 @@ export interface WorkflowApiError {
   };
 }
 
+/**
+ * What a graph workflow call passes on from the response headers. Each field is set only when the API sent the header.
+ */
+export interface WorkflowResponseMeta {
+  /** `Idempotent-Replayed: true`. The API found the `Idempotency-Key` again and answered the first result, so nothing new started. */
+  idempotentReplayed?: boolean;
+  /** `Retry-After`, in seconds. Sent on every 429, and on a run read or run delete that is not over. */
+  retryAfter?: number;
+  /** `ETag` of a run read. Send it back as `ifNoneMatch`. */
+  etag?: string;
+}
+
 export type WorkflowApiResult<T> =
-  | ({ success: true } & T)
+  | ({ success: true } & T & WorkflowResponseMeta)
   | WorkflowApiError;
 
 export interface WorkflowDefinitionListOptions {
@@ -2123,6 +2137,53 @@ export interface WorkflowDefinitionListOptions {
   /** Cuts the template list only. With `kind: "graph"`, the API returns all graph rows and `next_cursor` is always null. */
   limit?: number;
   cursor?: string;
+}
+
+/** Options of `workflows.definitions.listPage`. */
+export interface WorkflowDefinitionListPageOptions {
+  /** Matches the name and the description. */
+  q?: string;
+  /** `all` (the default), `org` (yours) or `valyu` (shipped). */
+  scope?: "all" | "org" | "valyu";
+  /** An organisation id or slug, or `valyu`. */
+  ownerOrg?: string;
+  /** 1 to 100. The default is 25. */
+  limit?: number;
+  /** The `next_cursor` of the page before. */
+  cursor?: string;
+}
+
+/** One row of `workflows.definitions.listPage`. The API can add fields. */
+export interface WorkflowDefinitionListItem {
+  /** The same as `name`. */
+  id: string;
+  name: string;
+  [key: string]: any;
+}
+
+export interface WorkflowDefinitionVersionsPageOptions {
+  ownerOrg?: string;
+  /** 1 to 100. Without it, every version. */
+  limit?: number;
+  cursor?: string;
+}
+
+/** Options of `workflows.definitions.forkFrom`. The source name is the first argument. */
+export interface WorkflowDefinitionForkFromOptions {
+  /** The owner of the source. The default is `valyu`. */
+  ownerOrg?: string;
+  /** The default is the newest version. */
+  version?: number;
+  /** The name of the copy. The default is the source name (`<name>-copy` for a shipped one). */
+  newName?: string;
+}
+
+/** The answer of the trigger preview. */
+export interface WorkflowTriggerPreview {
+  ok: boolean;
+  errors: WorkflowIssue[];
+  warnings: WorkflowIssue[];
+  [key: string]: any;
 }
 
 export interface WorkflowDefinitionGetOptions {
@@ -2188,7 +2249,78 @@ export interface WorkflowRunOptions {
   idempotencyKey?: string;
 }
 
+/** Options of `workflows.runs.get`. */
+export interface WorkflowRunGetOptions {
+  /** The `etag` of an earlier read. If the run did not change, the answer is `{ success: true, notModified: true, etag }` and has no run fields. */
+  ifNoneMatch?: string;
+}
+
+/**
+ * Options of `workflows.runs.fork` and `workflows.runs.forkPreview`. They are the options of `runs.start`
+ * (`workflow` is optional here) and the fork fields.
+ */
+export interface WorkflowForkRunOptions extends Partial<Omit<WorkflowRunOptions, "idempotencyKey">> {
+  /** Step ids to run again, even when the step finished in the source run. */
+  forceRerun?: string[];
+  /** `reuse` or `ask`. */
+  review?: "reuse" | "ask";
+  /** The `plan_digest` of a fork preview. The fork fails with `fork_plan_changed` when the plan is not the same any more. */
+  planDigest?: string;
+  /** Sent as the `Idempotency-Key` header. `runs.fork` only. */
+  idempotencyKey?: string;
+}
+
+/** The answer of `workflows.runs.forkPreview`. The API can add fields. */
+export interface WorkflowForkPreview {
+  from_run: Record<string, any>;
+  target: Record<string, any>;
+  source_inputs: Record<string, any>;
+  changed_inputs: string[];
+  as_of: string;
+  plan_digest: string;
+  create_available: boolean;
+  create_blocked: any;
+  counts: Record<string, number>;
+  steps: any[];
+  removed: any[];
+  consents_needed: string[];
+  [key: string]: any;
+}
+
+/** The answer of `workflows.runs.delete`. 202 has `pending: true` and `retry_after`. */
+export interface WorkflowRunDeleteResult {
+  id: string;
+  run_id: string;
+  deleted: boolean;
+  deleted_at?: string;
+  cleanup?: any;
+  pending?: boolean;
+  /** Seconds. */
+  retry_after?: number;
+}
+
+/** The answer of `workflows.runs.findTask`. It points at a run and has no `id`. */
+export interface WorkflowTaskLocation {
+  task_id: string;
+  run_id: string;
+  step_id: string;
+  item?: string | null;
+  version?: number | null;
+  report_url?: string | null;
+}
+
+/** The public link state of a run. */
+export interface WorkflowRunShare {
+  run_id: string;
+  public: boolean;
+  token: string | null;
+  url: string | null;
+  shared_at: string | null;
+}
+
 export interface WorkflowRunListOptions {
+  /** Only runs that have ended. */
+  terminal?: boolean;
   limit?: number;
   cursor?: string;
   status?: WorkflowRunStatus;
@@ -2199,6 +2331,8 @@ export interface WorkflowRunListOptions {
 }
 
 export interface WorkflowRetryOptions {
+  /** Sent as the `Idempotency-Key` header. */
+  idempotencyKey?: string;
   steps?: string[];
   /** Per for-each step: the keys of the failed items to run again. */
   items?: Record<string, string[]>;
@@ -2375,6 +2509,8 @@ export type WorkflowScheduleTrigger =
  * and no upload in `inputs`.
  */
 export interface WorkflowScheduleCreateOptions {
+  /** Sent as the `Idempotency-Key` header. The same key and request answers the schedule again. */
+  idempotencyKey?: string;
   /** The name of a saved definition. It can be `<owner>/<name>`. */
   workflow: string;
   trigger: WorkflowScheduleTrigger;
@@ -2460,6 +2596,8 @@ export interface WorkflowSchedule {
 }
 
 export interface WorkflowRunSummary {
+  /** The same as `run_id`. */
+  id?: string;
   run_id: string;
   name: string;
   workflow: { name: string; version: number; owner_org?: string; owner_org_slug?: string };
@@ -2936,6 +3074,8 @@ export interface WorkflowTriggerBlock {
 export type WorkflowActivationStatus =
   | "off"
   | "active"
+  /** The owner paused it (`activations.pause`). */
+  | "paused"
   | "paused_failures"
   | "paused_credits"
   | "paused_definition"
@@ -3008,7 +3148,22 @@ export interface WorkflowActivationEvent {
   updated_at: string;
 }
 
+export interface WorkflowActivationListOptions {
+  /** Only the activation of this workflow name. */
+  workflow?: string;
+  /** For example `active`, `off`, `paused` or a `paused_*` state. */
+  status?: string;
+  limit?: number;
+  cursor?: string;
+}
+
 export interface WorkflowActivationCreateOptions {
+  /** The name of the saved workflow. One activation for each workflow. */
+  workflow: string;
+  /** The owner of the workflow, when it is not your organisation. */
+  ownerOrg?: string;
+  /** Sent as the `Idempotency-Key` header. The same key and request answers the activation again. */
+  idempotencyKey?: string;
   /** The version to pin. Without it, the newest. */
   version?: number;
   /** `false` saves the trigger off. The default is `true`. */
