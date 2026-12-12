@@ -136,6 +136,7 @@ import {
   WorkflowRunShare,
   WorkflowRunGetOptions,
   WorkflowActivationListOptions,
+  WorkflowStepFindings,
 } from "./types";
 
 const SDK_VERSION = "2.13.2";
@@ -1226,7 +1227,7 @@ export class Valyu {
       /** Delete a finished run (completed, failed or cancelled). A 202 answer (`pending: true`) means the clean-up goes on: call again after `retry_after` seconds (also `retryAfter`). */
       delete: (runId: string) => Promise<WorkflowApiResult<WorkflowRunDeleteResult>>;
       /** Read what a verify step did: the report versions, the corrections and the open questions. */
-      findings: (runId: string, stepId: string) => Promise<WorkflowApiResult<Record<string, any>>>;
+      findings: (runId: string, stepId: string) => Promise<WorkflowApiResult<WorkflowStepFindings>>;
       /** Find the run and step of a task that a run made. */
       findTask: (taskId: string) => Promise<WorkflowApiResult<WorkflowTaskLocation>>;
       /** Read the public link state of a run. */
@@ -1280,7 +1281,7 @@ export class Valyu {
       diff: (id: string, version: number, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ workflow: { name: string; version: number }; diff: WorkflowBlockDiff }>>;
       /** The matches of the last 14 days, newest first. */
       events: (id: string, options?: WorkflowActivationEventsOptions) => Promise<WorkflowApiResult<{ events: WorkflowActivationEvent[]; next_cursor?: string | null }>>;
-      /** Start ONE REAL, PAID run from a sample. `confirm: true` is required. A test run does not count toward the daily cap. */
+      /** Start ONE REAL, PAID run from a sample. `confirm: true` is required. A test run does not count toward the daily cap. With `idempotencyKey`, a repeat answers the same run; this route sends no `Idempotent-Replayed` header, so `idempotentReplayed` is not set. */
       test: (id: string, options: WorkflowActivationTestOptions) => Promise<WorkflowApiResult<{ run_id: string; activation: WorkflowActivation }>>;
       /** Free. Check the trigger blocks of a definition, or of a saved name and version. Same route as `definitions.validateTriggers`. */
       previewTriggers: (options: WorkflowTriggerPreviewOptions) => Promise<WorkflowApiResult<WorkflowTriggerPreview>>;

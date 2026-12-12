@@ -2453,7 +2453,31 @@ export interface WorkflowRunStepView {
   skip_reason?: string;
   warnings: any[];
   error?: { code: string; message: string };
+  /** On a fork: the step reused this finished step of the source run. */
+  reused_from?: string | Record<string, any>;
+  /** A report that a check stopped before it ended. */
+  has_partial_report?: boolean;
+  report_version?: number;
+  report_removed?: boolean;
+  /** A verify step: where to read what it found (see `runs.findings`). */
+  findings_url?: string;
+  corrections?: number;
+  open_questions?: number;
+  /** A verify check that stopped at its spend limit. */
+  partial?: Record<string, any>;
   [key: string]: any;
+}
+
+/** The answer of `workflows.runs.findings`. `partial` is present only for a check that stopped at its spend limit. */
+export interface WorkflowStepFindings {
+  /** The verify step id. */
+  step: string;
+  status: string;
+  tier?: string;
+  reports: Array<{ step: string; ref: string; from_version: number; to_version: number; changed: boolean; report_url?: string }>;
+  corrections: Array<{ report: string; topic: string; claim: string; issue: string; correction: string; sources: Array<{ quote?: string; origin?: string; as_of?: string; report?: string }> }>;
+  open_questions: Array<{ reports: string[]; topic: string; question: string }>;
+  partial?: { reason: string; checked_units: number; total_units: number; not_checked?: any; held_edits?: any };
 }
 
 /** The `trigger` of a run. A scheduled run has `schedule_id` and, unless it came from run-now, `slot` (the planned fire time). */
@@ -2567,6 +2591,7 @@ export interface WorkflowScheduleListOptions {
 /** A schedule, as the API returns it. */
 export interface WorkflowSchedule {
   id: string;
+  created_by_key_id?: string;
   name?: string;
   workflow: { name: string; version: number; owner_org: string | null };
   inputs: Record<string, any>;
@@ -2596,6 +2621,11 @@ export interface WorkflowSchedule {
 }
 
 export interface WorkflowRunSummary {
+  /** On a fork: the run it was forked from. */
+  forked_from?: Record<string, any> | string;
+  /** On a fork: what was reused and what ran again. */
+  fork?: Record<string, any>;
+  as_of_source?: string;
   /** The same as `run_id`. */
   id?: string;
   run_id: string;
@@ -3071,6 +3101,7 @@ export interface WorkflowTriggerBlock {
   sources?: string[];
 }
 
+/** `paused` is a pause by the owner (`pause_reason` says so); the `paused_*` states are automatic. */
 export type WorkflowActivationStatus =
   | "off"
   | "active"
@@ -3095,6 +3126,8 @@ export type WorkflowActivationEventStatus =
 /** The monitor trigger of one workflow. */
 export interface WorkflowActivation {
   id: string;
+  consecutive_failures?: number;
+  created_by_key_id?: string;
   workflow: { name: string; version: number; owner_org: string | null };
   /** True only when `status` is `active`. */
   enabled: boolean;
