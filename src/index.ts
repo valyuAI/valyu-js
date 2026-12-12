@@ -1393,7 +1393,7 @@ export class Valyu {
         resume: (id) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/resume`, { body: {} }),
         runNow: (id, o = {}) => this._wf("POST", `/workflows/schedules/${encodeURIComponent(id)}/run-now`, { body: {}, idempotencyKey: o.idempotencyKey }),
         delete: (id) => this._wf("DELETE", `/workflows/schedules/${encodeURIComponent(id)}`),
-      };
+      },
       activations: {
         list: (o = {}) => this._wf("GET", "/workflows/activations", { query: { limit: o.limit, cursor: o.cursor } }),
         create: (name, o = {}) => this._wf("POST", this._wfActivationPath(name), { body: this._wfActivationBody(o) }),
