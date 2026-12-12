@@ -1191,6 +1191,19 @@ export class Valyu {
       forkFrom: (name: string, options?: WorkflowDefinitionForkFromOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
       /** Free preview of the monitor triggers of a definition, or of a saved name and version (`POST /workflows/definitions/validate/triggers`). */
       validateTriggers: (options: WorkflowTriggerPreviewOptions) => Promise<WorkflowApiResult<WorkflowTriggerPreview>>;
+      /** The same operations as above, on the canonical `/workflows/definitions...` paths. The names match the Python SDK (`definitions.canonical`). */
+      canonical: {
+        list: (options?: WorkflowDefinitionListPageOptions) => Promise<WorkflowApiResult<{ definitions: WorkflowDefinitionListItem[]; next_cursor: string | null }>>;
+        get: (name: string, options?: WorkflowDefinitionGetOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+        versions: (name: string, options?: WorkflowDefinitionVersionsPageOptions) => Promise<WorkflowApiResult<{ versions: any[]; next_cursor: string | null }>>;
+        save: (definition: WorkflowDefinition, options?: WorkflowDefinitionSaveOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+        validate: (definition: WorkflowDefinition) => Promise<WorkflowApiResult<{ ok: boolean; digest: string | null; errors: WorkflowIssue[]; warnings: WorkflowIssue[]; graph: Record<string, any> | null }>>;
+        validateTriggers: (options: WorkflowTriggerPreviewOptions) => Promise<WorkflowApiResult<WorkflowTriggerPreview>>;
+        setLayout: (name: string, options: WorkflowLayoutOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+        share: (name: string, options: WorkflowShareOptions) => Promise<WorkflowApiResult<{ name: string; shared_with: string[]; forkable: boolean }>>;
+        delete: (name: string, options?: { ownerOrg?: string }) => Promise<WorkflowApiResult<{ id: string; name: string; deleted: boolean; deleted_at: string; versions: number }>>;
+        fork: (name: string, options?: WorkflowDefinitionForkFromOptions) => Promise<WorkflowApiResult<Record<string, any>>>;
+      };
     };
     /** Runs of graph workflows. */
     runs: {
@@ -1424,6 +1437,18 @@ export class Valyu {
         versionsPage: (name, o = {}) => this._wf("GET", `/workflows/definitions/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg, limit: o.limit, cursor: o.cursor } }),
         forkFrom: (name, o = {}) => this._wf("POST", `/workflows/definitions/${encodeURIComponent(name)}/fork`, { body: { ...(o.ownerOrg !== undefined ? { owner_org: o.ownerOrg } : {}), ...(o.version !== undefined ? { version: o.version } : {}), ...(o.newName !== undefined ? { new_name: o.newName } : {}) } }),
         validateTriggers: (o) => this._wf("POST", "/workflows/definitions/validate/triggers", { body: this._wfTriggerPreviewBody(o) }),
+        canonical: {
+          list: (o = {}) => this._wf("GET", "/workflows/definitions", { query: { q: o.q, scope: o.scope, owner_org: o.ownerOrg, limit: o.limit, cursor: o.cursor } }),
+          get: (name, o = {}) => this._wf("GET", `/workflows/definitions/${encodeURIComponent(name)}`, { query: { version: o.version, owner_org: o.ownerOrg } }),
+          versions: (name, o = {}) => this._wf("GET", `/workflows/definitions/${encodeURIComponent(name)}/versions`, { query: { owner_org: o.ownerOrg, limit: o.limit, cursor: o.cursor } }),
+          save: (definition, o = {}) => this._wf("POST", "/workflows/definitions", { body: { definition, ...(o.baseVersion !== undefined ? { base_version: o.baseVersion } : {}), ...(o.layout !== undefined ? { layout: o.layout } : {}) } }),
+          validate: (definition) => this._wf("POST", "/workflows/definitions/validate", { body: { definition } }),
+          validateTriggers: (o) => this._wf("POST", "/workflows/definitions/validate/triggers", { body: this._wfTriggerPreviewBody(o) }),
+          setLayout: (name, o) => this._wf("PUT", `/workflows/definitions/${encodeURIComponent(name)}/layout`, { body: { layout: o.layout, ...(o.version !== undefined ? { version: o.version } : {}) } }),
+          share: (name, o) => this._wf("PUT", `/workflows/definitions/${encodeURIComponent(name)}/sharing`, { body: { orgs: o.orgs, ...(o.forkable !== undefined ? { forkable: o.forkable } : {}) } }),
+          delete: (name, o = {}) => this._wf("DELETE", `/workflows/definitions/${encodeURIComponent(name)}`, { query: { owner_org: o.ownerOrg } }),
+          fork: (name, o = {}) => this._wf("POST", `/workflows/definitions/${encodeURIComponent(name)}/fork`, { body: { ...(o.ownerOrg !== undefined ? { owner_org: o.ownerOrg } : {}), ...(o.version !== undefined ? { version: o.version } : {}), ...(o.newName !== undefined ? { new_name: o.newName } : {}) } }),
+        },
       },
       runs: {
         start: (o) => this._wf("POST", "/workflows/runs", { body: this._wfRunBody(o), idempotencyKey: o.idempotencyKey }),

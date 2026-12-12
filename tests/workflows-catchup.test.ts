@@ -53,6 +53,33 @@ describe("workflows.definitions: canonical routes", () => {
   });
 });
 
+describe("workflows.definitions.canonical", () => {
+  it("calls the canonical path for each operation", async () => {
+    const { valyu, get, post, put, del } = makeClient();
+    const c = valyu.workflows.definitions.canonical;
+    await c.list({ limit: 2 });
+    expect(get.mock.calls[0][0]).toBe(`${BASE}/definitions?limit=2`);
+    await c.get("a", { version: 2, ownerOrg: "valyu" });
+    expect(get.mock.calls[1][0]).toBe(`${BASE}/definitions/a?version=2&owner_org=valyu`);
+    await c.versions("a", { limit: 1 });
+    expect(get.mock.calls[2][0]).toBe(`${BASE}/definitions/a/versions?limit=1`);
+    await c.save({ name: "a", steps: {}, outputs: [] } as any, { baseVersion: 1 });
+    expect(post.mock.calls[0][0]).toBe(`${BASE}/definitions`);
+    expect(post.mock.calls[0][1]).toEqual({ definition: { name: "a", steps: {}, outputs: [] }, base_version: 1 });
+    await c.validate({ name: "a" } as any);
+    expect(post.mock.calls[1][0]).toBe(`${BASE}/definitions/validate`);
+    await c.setLayout("a", { layout: { s1: { x: 1, y: 2 } } });
+    expect(put.mock.calls[0][0]).toBe(`${BASE}/definitions/a/layout`);
+    await c.share("a", { orgs: ["acme"], forkable: true });
+    expect(put.mock.calls[1][0]).toBe(`${BASE}/definitions/a/sharing`);
+    await c.delete("a");
+    expect(del.mock.calls[0][0]).toBe(`${BASE}/definitions/a`);
+    await c.fork("a", { newName: "b" });
+    expect(post.mock.calls[2][0]).toBe(`${BASE}/definitions/a/fork`);
+    expect(post.mock.calls[2][1]).toEqual({ new_name: "b" });
+  });
+});
+
 describe("workflows.runs: fork, delete, findings, task, share", () => {
   it("previews a fork with no spend and no idempotency key", async () => {
     const { valyu, post } = makeClient({ plan_digest: "d1" });
