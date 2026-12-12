@@ -2,6 +2,7 @@
 
 ## 2.13.2
 
+- Security: the `axios` dependency is now `^1.22.0` (was `^1.18.1`). This removes the known axios advisories from what the SDK installs.
 - `runs.approveCheckpoint()` takes `items` for per-item review of a for-each step: `{ approveAll, decisions }` (approve, drop or edit each item). `runs.getCheckpoint()` has a type, `WorkflowCheckpoint`, with `item_steps`: each item has `key`, `status` and `decision`.
 - Types: the `list` input type (`WorkflowListItem`, with `item` and `max_items`) and `ui` on inputs; `WorkflowForEach.path` is optional, and `from` can be `inputs.<name>`; `previous_run` on a research step (`WorkflowPreviousRun`); `WorkflowRun.previous_run_id`; `cost_credits` on a run step; `usd` in the rows of `WorkflowEstimate.for_each`.
 - New `workflows.schedules`: `create`, `list`, `get`, `update`, `delete`, `pause`, `resume`, `runNow` and `preview`. A schedule runs a saved workflow version with fixed inputs on a cadence (a fixed form or cron) in a time zone. A schedule takes no `tier`, no upload in `inputs`. New exported types `WorkflowSchedule`, `WorkflowScheduleCreateOptions`, `WorkflowScheduleUpdateOptions`, `WorkflowScheduleListOptions`, `WorkflowScheduleTrigger`, `WorkflowCadence`, `WorkflowScheduleStatus`, `WorkflowMissedPolicy` and `WorkflowRunTrigger`. `WorkflowRunSummary` has the optional `trigger`.
