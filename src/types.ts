@@ -1827,15 +1827,26 @@ export type WorkflowOutputType =
   | "pptx"
   | "html"
   | "json"
-  | "md";
+  | "md"
+  | "pdf";
 
-/** An input of a definition. A `string` input needs `max_length`. */
+/** The type of one item of a `list` input. A text or enum item is its own key; an object item has 1 to 10 fields. */
+export type WorkflowListItem =
+  | { type: "string"; max_length: number }
+  | { type: "enum"; values: string[] }
+  | { type: "object"; fields: Record<string, { type: "string"; max_length: number } | { type: "number" }> };
+
+/**
+ * An input of a definition. A `string` input needs `max_length`. A `list` input needs `item` and `max_items` (at most 100):
+ * a for-each step reads it with `for_each.from` set to `inputs.<name>`. `ui` holds hints for an editor.
+ */
 export type WorkflowInputDef =
-  | { type: "string"; max_length: number; required?: boolean; description?: string }
-  | { type: "number"; min?: number; max?: number; required?: boolean; description?: string }
-  | { type: "date"; required?: boolean; description?: string }
-  | { type: "enum"; values: string[]; default?: string; required?: boolean; description?: string }
-  | { type: "file"; accept?: string[]; required?: boolean; description?: string };
+  | { type: "string"; max_length: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "number"; min?: number; max?: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "date"; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "enum"; values: string[]; default?: string; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "list"; item: WorkflowListItem; max_items: number; required?: boolean; description?: string; ui?: Record<string, any> }
+  | { type: "file"; accept?: string[]; required?: boolean; description?: string; ui?: Record<string, any> };
 
 /**
  * A binding of a research step. `from` is `<step>.report`, `<step>.output_data`,
@@ -1851,11 +1862,26 @@ export interface WorkflowBinding {
   optional?: boolean;
 }
 
+/**
+ * An entry of `previous_run` on a research step: an output of the latest completed run of the same definition
+ * (same organisation), resolved when the run starts. With no earlier run the step runs and its brief says so,
+ * unless `required` is true (then the run does not start).
+ */
+export interface WorkflowPreviousRun {
+  /** A research step of this definition. */
+  step: string;
+  /** `report` (the default) or `output_data` (the step needs an `output_schema`). */
+  output?: "report" | "output_data";
+  carry?: "cited" | "all" | "none";
+  max_sources?: number;
+  required?: boolean;
+}
+
 export interface WorkflowForEach {
-  /** `<step>.output_data` of a research step that has an `output_schema`. */
+  /** `<step>.output_data` of a research step that has an `output_schema`, or `inputs.<name>` for a `list` input. */
   from: string;
-  /** Property names joined with `.` that lead to the list. The list needs `maxItems`. */
-  path: string;
+  /** Property names joined with `.` that lead to the list. The list needs `maxItems`. Required for a step source; leave it out for `inputs.<name>`. */
+  path?: string;
   key?: string;
   on_item_failure?: "continue" | "fail_step";
 }
@@ -1924,6 +1950,8 @@ export interface WorkflowResearchStep extends WorkflowStepCommon {
   output_schema?: Record<string, any>;
   list_check?: boolean | { name_field: string; evidence_field?: string };
   for_each?: WorkflowForEach;
+  /** Outputs of the latest completed run of this definition (1 to 10 entries). */
+  previous_run?: WorkflowPreviousRun[];
 }
 
 export interface WorkflowVerifyStep extends WorkflowStepCommon {
@@ -1939,7 +1967,7 @@ export interface WorkflowOutputStep extends WorkflowStepCommon {
   /** `fixed:<name>@<version>` or `agent`. */
   program: string;
   inputs?: string[];
-  /** Required for the `agent` program. */
+  /** Required for the `agent` program, except for type `pdf` (optional: a request for a summary gives a short PDF). */
   instructions?: string;
   /** Program `agent` only. For a `<step>.research_data` input: `"all"` or table names. Keyed by the ref. */
   tables?: Record<string, "all" | string[]>;
@@ -1975,6 +2003,64 @@ export type WorkflowOutputEntry =
   | string
   | { ref: string; visibility?: "public" | "private" | string };
 
+/** Stop condition of a loop: a data test (`ref`, `path` and exactly one of `count_gte`, `count_lte`, `exists`, `equals`) or `verify`. `outputs` works with both. */
+export interface WorkflowLoopUntil {
+  /** Data test: `<step>.output_data` of a body step that has an `output_schema`. */
+  ref?: string;
+  /** Data test: property names joined with `.`. */
+  path?: string;
+  count_gte?: number;
+  count_lte?: number;
+  exists?: boolean;
+  equals?: string | number | boolean;
+  /** Verify test: a verify step checks the report of one body step in each round. */
+  verify?: { ref: string; tier?: WorkflowVerifyTier; readthrough?: boolean };
+  /** Outputs of the last round that ran. */
+  outputs?: Array<{ ref: string; visibility?: "public" | "private" | string }>;
+}
+
+/**
+ * Gives a body step, in rounds 2 and later, what the round before made. Round 1 gets nothing.
+ * `previous` is one ref, or a list of 1 to 3 refs with no repeat. A ref is `<step>.output_data`
+ * (data, a JSON file), `<step>.report` (the report of a research body step) or
+ * `<verify step>.findings` (what a verify step found, a JSON file with `corrections` and
+ * `open_questions`). The verify step can be your own or the one that `until.verify` adds: `<loop>_until.findings`.
+ */
+export interface WorkflowLoopCarry {
+  previous: string | string[];
+}
+
+/** A group of 1 to 5 steps that repeats up to `max_rounds` times (2 to 5) and stops early when `until` holds. */
+export interface WorkflowLoop {
+  steps: string[];
+  max_rounds: number;
+  until?: WorkflowLoopUntil;
+  /** Keyed by body step id. */
+  carry?: Record<string, WorkflowLoopCarry>;
+  /** What happens when the last round ends and `until` does not hold. The default is `warn`. */
+  on_max_rounds?: "warn" | "fail";
+  description?: string;
+}
+
+/** An entry of `loops` in a run read. `stop` is null while the loop runs. `value` is what the condition measured on the last round that ran. */
+export interface WorkflowRunLoopView {
+  id: string;
+  steps: string[];
+  max_rounds: number;
+  rounds_run: number;
+  stop: "condition_met" | "max_rounds" | null;
+  value: number | string | boolean | null;
+  until?: { step: string; path?: string; count_gte?: number; count_lte?: number; exists?: boolean; equals?: string | number | boolean; verify?: true };
+}
+
+/** `loop` on a run step that is a copy of a loop body step. */
+export interface WorkflowStepLoopMark {
+  id: string;
+  step: string;
+  round: number;
+  of: number;
+}
+
 /** A graph workflow definition. */
 export interface WorkflowDefinition {
   name: string;
@@ -1984,6 +2070,10 @@ export interface WorkflowDefinition {
   inputs?: Record<string, WorkflowInputDef>;
   modules?: Record<string, { description?: string; default?: boolean }>;
   steps: Record<string, WorkflowStep>;
+  /** Bounded loops. Steps after a loop read the last round that ran as `<loop>.<step>.<output>`. */
+  loops?: Record<string, WorkflowLoop>;
+  /** Monitor trigger blocks (1 to 5): a match of the monitor starts a run. Turn them on with `workflows.activations`. */
+  triggers?: Record<string, WorkflowTriggerBlock>;
   outputs: WorkflowOutputEntry[];
   catalogue?: Record<string, any>;
   /** Your own JSON object. The server keeps it and returns it as it is. */
@@ -2007,6 +2097,8 @@ export interface WorkflowIssue {
 /** The fields every graph workflow call adds when it fails. */
 export interface WorkflowApiError {
   success: false;
+  /** `Retry-After` in seconds, when the API sent it (every 429 has it). */
+  retryAfter?: number;
   error: string;
   /** For example `workflow_definition.version_conflict`. */
   code?: string;
@@ -2021,8 +2113,20 @@ export interface WorkflowApiError {
   };
 }
 
+/**
+ * What a graph workflow call passes on from the response headers. Each field is set only when the API sent the header.
+ */
+export interface WorkflowResponseMeta {
+  /** `Idempotent-Replayed: true`. The API found the `Idempotency-Key` again and answered the first result, so nothing new started. */
+  idempotentReplayed?: boolean;
+  /** `Retry-After`, in seconds. Sent on every 429, and on a run read or run delete that is not over. */
+  retryAfter?: number;
+  /** `ETag` of a run read. Send it back as `ifNoneMatch`. */
+  etag?: string;
+}
+
 export type WorkflowApiResult<T> =
-  | ({ success: true } & T)
+  | ({ success: true } & T & WorkflowResponseMeta)
   | WorkflowApiError;
 
 export interface WorkflowDefinitionListOptions {
@@ -2033,6 +2137,53 @@ export interface WorkflowDefinitionListOptions {
   /** Cuts the template list only. With `kind: "graph"`, the API returns all graph rows and `next_cursor` is always null. */
   limit?: number;
   cursor?: string;
+}
+
+/** Options of `workflows.definitions.listPage`. */
+export interface WorkflowDefinitionListPageOptions {
+  /** Matches the name and the description. */
+  q?: string;
+  /** `all` (the default), `org` (yours) or `valyu` (shipped). */
+  scope?: "all" | "org" | "valyu";
+  /** An organisation id or slug, or `valyu`. */
+  ownerOrg?: string;
+  /** 1 to 100. The default is 25. */
+  limit?: number;
+  /** The `next_cursor` of the page before. */
+  cursor?: string;
+}
+
+/** One row of `workflows.definitions.listPage`. The API can add fields. */
+export interface WorkflowDefinitionListItem {
+  /** The same as `name`. */
+  id: string;
+  name: string;
+  [key: string]: any;
+}
+
+export interface WorkflowDefinitionVersionsPageOptions {
+  ownerOrg?: string;
+  /** 1 to 100. Without it, every version. */
+  limit?: number;
+  cursor?: string;
+}
+
+/** Options of `workflows.definitions.forkFrom`. The source name is the first argument. */
+export interface WorkflowDefinitionForkFromOptions {
+  /** The owner of the source. The default is `valyu`. */
+  ownerOrg?: string;
+  /** The default is the newest version. */
+  version?: number;
+  /** The name of the copy. The default is the source name (`<name>-copy` for a shipped one). */
+  newName?: string;
+}
+
+/** The answer of the trigger preview. */
+export interface WorkflowTriggerPreview {
+  ok: boolean;
+  errors: WorkflowIssue[];
+  warnings: WorkflowIssue[];
+  [key: string]: any;
 }
 
 export interface WorkflowDefinitionGetOptions {
@@ -2080,6 +2231,10 @@ export interface WorkflowRunOptions {
    */
   inputs?: Record<string, any>;
   modules?: Record<string, boolean>;
+  /**
+   * @deprecated The tier is set on each verify step in the workflow. This option is
+   * ignored (a warning is logged once) and is not sent.
+   */
   tier?: WorkflowRunTier;
   /** The label of the run. */
   name?: string;
@@ -2094,7 +2249,78 @@ export interface WorkflowRunOptions {
   idempotencyKey?: string;
 }
 
+/** Options of `workflows.runs.get`. */
+export interface WorkflowRunGetOptions {
+  /** The `etag` of an earlier read. If the run did not change, the answer is `{ success: true, notModified: true, etag }` and has no run fields. */
+  ifNoneMatch?: string;
+}
+
+/**
+ * Options of `workflows.runs.fork` and `workflows.runs.forkPreview`. They are the options of `runs.start`
+ * (`workflow` is optional here) and the fork fields.
+ */
+export interface WorkflowForkRunOptions extends Partial<Omit<WorkflowRunOptions, "idempotencyKey">> {
+  /** Step ids to run again, even when the step finished in the source run. */
+  forceRerun?: string[];
+  /** `reuse` or `ask`. */
+  review?: "reuse" | "ask";
+  /** The `plan_digest` of a fork preview. The fork fails with `fork_plan_changed` when the plan is not the same any more. */
+  planDigest?: string;
+  /** Sent as the `Idempotency-Key` header. `runs.fork` only. */
+  idempotencyKey?: string;
+}
+
+/** The answer of `workflows.runs.forkPreview`. The API can add fields. */
+export interface WorkflowForkPreview {
+  from_run: Record<string, any>;
+  target: Record<string, any>;
+  source_inputs: Record<string, any>;
+  changed_inputs: string[];
+  as_of: string;
+  plan_digest: string;
+  create_available: boolean;
+  create_blocked: any;
+  counts: Record<string, number>;
+  steps: any[];
+  removed: any[];
+  consents_needed: string[];
+  [key: string]: any;
+}
+
+/** The answer of `workflows.runs.delete`. 202 has `pending: true` and `retry_after`. */
+export interface WorkflowRunDeleteResult {
+  id: string;
+  run_id: string;
+  deleted: boolean;
+  deleted_at?: string;
+  cleanup?: any;
+  pending?: boolean;
+  /** Seconds. */
+  retry_after?: number;
+}
+
+/** The answer of `workflows.runs.findTask`. It points at a run and has no `id`. */
+export interface WorkflowTaskLocation {
+  task_id: string;
+  run_id: string;
+  step_id: string;
+  item?: string | null;
+  version?: number | null;
+  report_url?: string | null;
+}
+
+/** The public link state of a run. */
+export interface WorkflowRunShare {
+  run_id: string;
+  public: boolean;
+  token: string | null;
+  url: string | null;
+  shared_at: string | null;
+}
+
 export interface WorkflowRunListOptions {
+  /** Only runs that have ended. */
+  terminal?: boolean;
   limit?: number;
   cursor?: string;
   status?: WorkflowRunStatus;
@@ -2105,6 +2331,8 @@ export interface WorkflowRunListOptions {
 }
 
 export interface WorkflowRetryOptions {
+  /** Sent as the `Idempotency-Key` header. */
+  idempotencyKey?: string;
   steps?: string[];
   /** Per for-each step: the keys of the failed items to run again. */
   items?: Record<string, string[]>;
@@ -2117,6 +2345,11 @@ export interface WorkflowCheckpointApproveOptions {
   context?: Array<{ name: string; text?: string; uploadId?: string }>;
   /** Edited lists of data outputs. `base` is `<step>.output_data`, or the `ref` of the checkpoint read, unchanged. `versionRef` comes from the checkpoint read. */
   data?: Array<{ base: string; versionRef: string; rows: any[] }>;
+  /**
+   * Per-item review, only for a checkpoint that reviews a for-each step (`getCheckpoint` has `item_steps`).
+   * `approveAll` approves every done item that has no decision of its own in `decisions`.
+   */
+  items?: { approveAll?: boolean; decisions?: WorkflowItemDecision[] };
   note?: string;
 }
 
@@ -2125,6 +2358,52 @@ export interface WorkflowLayoutOptions {
   layout: Record<string, { x: number; y: number }>;
   /** The version to change. The default is the latest. */
   version?: number;
+}
+
+/** One item of a for-each step in a checkpoint read. */
+export interface WorkflowCheckpointItem {
+  key: string;
+  status: string;
+  reviewable: boolean;
+  version_ref: string | null;
+  report_url: string | null;
+  data_url: string | null;
+  output_data: any;
+  /** What the reviewer decided at this checkpoint (after confirm). */
+  decision: "approved" | "edited" | "dropped" | null;
+  error: any;
+}
+
+/** A for-each step that a checkpoint reviews: decide its items one by one with `approveCheckpoint({ items })`. */
+export interface WorkflowCheckpointItemStep {
+  step: string;
+  counts: { total: number; done: number; running: number; failed: number; skipped: number };
+  items: WorkflowCheckpointItem[];
+}
+
+/** The answer of `runs.getCheckpoint`. */
+export interface WorkflowCheckpoint {
+  id: string;
+  status: string;
+  /** Send it back in `approveCheckpoint`. */
+  revision: number;
+  warnings: any[];
+  reviewed: any[];
+  data: any[];
+  /** Only when the checkpoint reviews a for-each step. */
+  item_steps?: WorkflowCheckpointItemStep[];
+  [key: string]: any;
+}
+
+/** One decision about one item of a for-each step. For `edit`, `base` is the `version_ref` of the item that you read. */
+export interface WorkflowItemDecision {
+  step: string;
+  key: string;
+  decision: "approve" | "drop" | "edit";
+  base?: string;
+  reportMarkdown?: string;
+  /** The whole new data object of the item. */
+  data?: any;
 }
 
 export interface WorkflowWaitOptions {
@@ -2166,27 +2445,210 @@ export interface WorkflowRunStepView {
   version: number | null;
   attempts: number;
   cost_usd?: number;
+  cost_credits?: number;
   items?: { total: number; done: number; running: number; failed: number; skipped: number };
+  /** Set on a copy of a loop body step. */
+  loop?: WorkflowStepLoopMark;
+  /** For example `loop_condition_met` on a loop round that did not run. */
+  skip_reason?: string;
   warnings: any[];
   error?: { code: string; message: string };
+  /** On a fork: the step reused this finished step of the source run. */
+  reused_from?: string | Record<string, any>;
+  /** A report that a check stopped before it ended. */
+  has_partial_report?: boolean;
+  report_version?: number;
+  report_removed?: boolean;
+  /** A verify step: where to read what it found (see `runs.findings`). */
+  findings_url?: string;
+  corrections?: number;
+  open_questions?: number;
+  /** A verify check that stopped at its spend limit. */
+  partial?: Record<string, any>;
+  [key: string]: any;
+}
+
+/** The answer of `workflows.runs.findings`. `partial` is present only for a check that stopped at its spend limit. */
+export interface WorkflowStepFindings {
+  /** The verify step id. */
+  step: string;
+  status: string;
+  tier?: string;
+  reports: Array<{ step: string; ref: string; from_version: number; to_version: number; changed: boolean; report_url?: string }>;
+  corrections: Array<{ report: string; topic: string; claim: string; issue: string; correction: string; sources: Array<{ quote?: string; origin?: string; as_of?: string; report?: string }> }>;
+  open_questions: Array<{ reports: string[]; topic: string; question: string }>;
+  partial?: { reason: string; checked_units: number; total_units: number; not_checked?: any; held_edits?: any };
+}
+
+/** The `trigger` of a run. A scheduled run has `schedule_id` and, unless it came from run-now, `slot` (the planned fire time). */
+export interface WorkflowRunTrigger {
+  kind: "manual" | "schedule";
+  schedule_id?: string;
+  slot?: string;
+}
+
+/**
+ * The body of a run webhook. `event` is `workflow_run.awaiting_input`, `.completed`, `.failed` or `.cancelled`.
+ * `schedule_id` is set only for a run that a schedule started. The request is signed in the `X-Webhook-Signature`
+ * header (over `{timestamp}.{body}`, with `X-Webhook-Timestamp`) with the `webhook_secret` of the run,
+ * or of the schedule for a scheduled run.
+ */
+export interface WorkflowRunWebhookPayload {
+  event: string;
+  run_id: string;
+  workflow: { name: string; version: number; owner_org?: string };
+  status: WorkflowRunStatus;
+  reason: string | null;
+  as_of?: any;
+  created_at: string;
+  updated_at: string;
+  cost: WorkflowRunCost;
+  schedule_id?: string;
+  /** `workflow_run.awaiting_input` */
+  checkpoints?: any[];
+  /** `workflow_run.failed`: the `step`, `code` and `message` of each failed step. */
+  errors?: Array<{ step: string; code: string; message: string }>;
+}
+
+export type WorkflowScheduleStatus = "active" | "paused" | "paused_failures" | "paused_credits" | "paused_definition";
+export type WorkflowMissedPolicy = "skip" | "run_once";
+
+/** Weekday names of a weekly cadence. */
+export type WorkflowWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
+
+/** When a schedule fires, in the time zone of its trigger. At least 1 hour between two fires. */
+export type WorkflowCadence =
+  | { every: "day"; at: string }
+  | { every: "week"; at: string; weekday: WorkflowWeekday }
+  | { every: "month" | "quarter"; at: string; day_of_month: number }
+  | { cron: string };
+
+/** What starts a run: a cadence in an IANA time zone, or `manual` (run-now only). */
+export type WorkflowScheduleTrigger =
+  | { kind: "schedule"; cadence: WorkflowCadence; timezone: string }
+  | { kind: "manual" };
+
+/**
+ * Options of `workflows.schedules.create`. A schedule takes no `tier`
+ * and no upload in `inputs`.
+ */
+export interface WorkflowScheduleCreateOptions {
+  /** Sent as the `Idempotency-Key` header. The same key and request answers the schedule again. */
+  idempotencyKey?: string;
+  /** The name of a saved definition. It can be `<owner>/<name>`. */
+  workflow: string;
+  trigger: WorkflowScheduleTrigger;
+  /** Pin a version. Without it, the schedule pins the latest. */
+  version?: number;
+  ownerOrg?: string;
+  name?: string;
+  /** Fixed input values for each run. At most 10,000 bytes. */
+  inputs?: Record<string, any>;
+  modules?: Record<string, boolean>;
+  /** The name of each run. `{date}` becomes the date of the slot. */
+  runName?: string;
+  /** Needed when a shared definition can make reports public. */
+  allowPublish?: boolean;
+  /** Needed when a step uses paid Ultrasearch. */
+  allowUltrasearch?: boolean;
+  /** `skip` (the default) drops a fire that is more than 1 hour late; `run_once` runs it. */
+  missedPolicy?: WorkflowMissedPolicy;
+  /** `false` creates the schedule paused. */
+  enabled?: boolean;
+  /**
+   * An HTTPS URL (at most 2000 characters) for the run webhooks of each run that the schedule starts.
+   * The answer has `webhook_secret` once. Each webhook is signed with that secret.
+   */
+  webhookUrl?: string;
+}
+
+/** Options of `workflows.schedules.update`. Only the fields that you give change. */
+export interface WorkflowScheduleUpdateOptions {
+  name?: string;
+  version?: number;
+  inputs?: Record<string, any>;
+  trigger?: WorkflowScheduleTrigger;
+  modules?: Record<string, boolean>;
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  missedPolicy?: WorkflowMissedPolicy;
+  /**
+   * A new URL: the answer has a new `webhook_secret` once (runs that start later use it; a run that
+   * already started keeps its old secret). The same URL again changes nothing and gives no secret.
+   * `null` removes the URL. Leave it out to keep it.
+   */
+  webhookUrl?: string | null;
+}
+
+export interface WorkflowScheduleListOptions {
+  status?: WorkflowScheduleStatus;
+  workflow?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/** A schedule, as the API returns it. */
+export interface WorkflowSchedule {
+  id: string;
+  created_by_key_id?: string;
+  name?: string;
+  workflow: { name: string; version: number; owner_org: string | null };
+  inputs: Record<string, any>;
+  options: Record<string, any>;
+  trigger: WorkflowScheduleTrigger;
+  status: WorkflowScheduleStatus;
+  /** Why the schedule is not active. */
+  pause_reason?: string;
+  missed_policy: WorkflowMissedPolicy;
+  next_run_at: string | null;
+  last_fire_at: string | null;
+  last_outcome: string | null;
+  last_error: string | null;
+  /** The 5 newest runs. `source` is `schedule` or `manual` (run-now). */
+  last_runs: { run_id: string; slot: string; source: "schedule" | "manual" }[];
+  consecutive_failures: number;
+  consecutive_skips: number;
+  needs_allow_publish: boolean;
+  needs_allow_ultrasearch: boolean;
+  /** The next 5 fire times (create, get, update, pause and resume). */
+  next_fires?: string[];
+  /** Only in the answer of a create, or of an update with a new `webhookUrl`. Shown once: keep it. A read or a list never has it. */
+  webhook_secret?: string;
+  created_at: string;
+  updated_at: string;
   [key: string]: any;
 }
 
 export interface WorkflowRunSummary {
+  /** On a fork: the run it was forked from. */
+  forked_from?: Record<string, any> | string;
+  /** On a fork: what was reused and what ran again. */
+  fork?: Record<string, any>;
+  as_of_source?: string;
+  /** The same as `run_id`. */
+  id?: string;
   run_id: string;
   name: string;
   workflow: { name: string; version: number; owner_org?: string; owner_org_slug?: string };
   status: WorkflowRunStatus;
   reason: string | null;
-  tier: string;
+  /** @deprecated No longer returned; the tier is set on each verify step. */
+  tier?: string;
+  /** What started the run: a person or an API call (`manual`), or a schedule. */
+  trigger?: WorkflowRunTrigger;
   created_at: string;
   updated_at: string;
   cost: WorkflowRunCost;
 }
 
 export interface WorkflowRun extends WorkflowRunSummary {
+  /** The run that a `previous_run` binding read, when the definition uses one. */
+  previous_run_id?: string;
   modules: Record<string, boolean>;
   steps: WorkflowRunStepView[];
+  /** One entry for each loop of the definition. */
+  loops?: WorkflowRunLoopView[];
   /** Each checkpoint that waits for you. Read it with `getCheckpoint`, then send `approveCheckpoint` with its `revision`. */
   pending_checkpoints: Array<{ id: string; revision: number }>;
   confirmed_checkpoints: Array<Record<string, any>>;
@@ -2204,7 +2666,10 @@ export interface WorkflowEstimate {
   /** True while the prices are provisional. */
   stub: boolean;
   note: string;
-  for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; note: string }>;
+  /** One row for each for-each step. `min` counts one item and `max` counts all `max_items`. */
+  for_each?: Array<{ step: string; mode: string; max_children: number; min: number; max: number; usd?: { min: number; max: number }; note: string }>;
+  /** One row for each loop. With `until`, `min` is round 1 only and `max` is every round. */
+  loops?: Array<{ id: string; max_rounds: number; steps: string[]; min: number; max: number; usd?: { min: number; max: number }; note: string }>;
 }
 
 // ---------------------------------------------------------------------------
@@ -2619,4 +3084,171 @@ export interface MonitorWebhookVerifyOptions {
   toleranceSeconds?: number | null;
   /** The current time in seconds since the epoch, for tests. */
   now?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Workflow monitor triggers (activations)
+// ---------------------------------------------------------------------------
+
+/** A monitor trigger block of a definition. It says what a monitor watches for. The API builds the extract schema from the workflow inputs. */
+export interface WorkflowTriggerBlock {
+  kind: "monitor";
+  /** Display only. */
+  label?: string;
+  /** 1 to 2,000 characters of fixed text. */
+  query: string;
+  /** For example `arxiv`, `pubmed`, `biorxiv`, `ap`, `clinicaltrials`. Without it, every source the organisation can use. */
+  sources?: string[];
+}
+
+/** `paused` is a pause by the owner (`pause_reason` says so); the `paused_*` states are automatic. */
+export type WorkflowActivationStatus =
+  | "off"
+  | "active"
+  /** The owner paused it (`activations.pause`). */
+  | "paused"
+  | "paused_failures"
+  | "paused_credits"
+  | "paused_definition"
+  | "paused_conflict";
+
+export type WorkflowActivationEventStatus =
+  | "started"
+  | "failed_missing_input"
+  | "capped"
+  | "held"
+  | "dropped"
+  | "duplicate"
+  | "failed_to_start"
+  | "skipped_credits"
+  | "skipped_off";
+
+/** The monitor trigger of one workflow. */
+export interface WorkflowActivation {
+  id: string;
+  consecutive_failures?: number;
+  created_by_key_id?: string;
+  workflow: { name: string; version: number; owner_org: string | null };
+  /** True only when `status` is `active`. */
+  enabled: boolean;
+  status: WorkflowActivationStatus;
+  pause_reason?: string;
+  daily_cap: number | null;
+  options: Record<string, any>;
+  blocks: { id: string; label?: string; query?: string; sources?: string[] | null }[];
+  /** Counts for the current UTC day. */
+  today: { day: string; events: number; started: number; failed_missing_input: number; capped: number; runs_counted_by_cap: number };
+  last_runs: { run_id: string; alert_id: string; at: string }[];
+  warnings: { code: string; message: string }[];
+  needs_allow_publish?: boolean;
+  needs_allow_ultrasearch?: boolean;
+  /** Create only: the provisional price range of one run. */
+  estimate?: Record<string, any>;
+  /** After a version move: the blocks that were added, removed, changed or kept. */
+  diff?: WorkflowBlockDiff;
+  monitor_warnings?: { code: string; block: string; message: string }[];
+  /** Shown once, when `webhook_url` is set or changed. */
+  webhook_secret?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowBlockDiff {
+  from_version: number;
+  to_version: number;
+  unchanged: string[];
+  changed: { id: string; changes: ("query" | "sources" | "schema")[] }[];
+  added: string[];
+  removed: string[];
+  schema_changed: boolean;
+}
+
+/** One match of a monitor and what the trigger did with it. */
+export interface WorkflowActivationEvent {
+  alert_id: string;
+  block_id: string;
+  status: WorkflowActivationEventStatus;
+  /** The run, when one started. */
+  run_id: string | null;
+  /** For `duplicate`: the run of the block that matched the item first. */
+  merged_into: string | null;
+  missing_inputs: string[];
+  reason: string | null;
+  /** The matched item. It has no text. */
+  item: { title?: string; url?: string; source?: string; published_at?: string };
+  test: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowActivationListOptions {
+  /** Only the activation of this workflow name. */
+  workflow?: string;
+  /** For example `active`, `off`, `paused` or a `paused_*` state. */
+  status?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface WorkflowActivationCreateOptions {
+  /** The name of the saved workflow. One activation for each workflow. */
+  workflow: string;
+  /** The owner of the workflow, when it is not your organisation. */
+  ownerOrg?: string;
+  /** Sent as the `Idempotency-Key` header. The same key and request answers the activation again. */
+  idempotencyKey?: string;
+  /** The version to pin. Without it, the newest. */
+  version?: number;
+  /** `false` saves the trigger off. The default is `true`. */
+  enabled?: boolean;
+  /** The most runs for each UTC day (1 to 10,000). Without it, no cap. */
+  dailyCap?: number;
+  modules?: Record<string, boolean>;
+  /** The name of each run. Use `{date}` (YYYY-MM-DD), `{time}` (HH:MM) and `{title}` (the matched item). All times are UTC. */
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  /** An HTTPS URL for the run webhooks. The answer then has `webhook_secret`, shown once. */
+  webhookUrl?: string;
+}
+
+export interface WorkflowActivationUpdateOptions {
+  /** Move to this version. */
+  version?: number;
+  /** A number sets the cap. `null` clears it. */
+  dailyCap?: number | null;
+  modules?: Record<string, boolean>;
+  runName?: string;
+  allowPublish?: boolean;
+  allowUltrasearch?: boolean;
+  /** `null` removes the URL. */
+  webhookUrl?: string | null;
+  /** The owner of the workflow, when it is not your organisation. */
+  ownerOrg?: string;
+}
+
+export interface WorkflowActivationEventsOptions {
+  status?: WorkflowActivationEventStatus;
+  limit?: number;
+  cursor?: string;
+  ownerOrg?: string;
+}
+
+export interface WorkflowActivationTestOptions {
+  /** Must be `true`. A test run is a real, paid run. The API refuses the call without it. */
+  confirm: true;
+  /** One value for each input, as a monitor would read them from a match. */
+  sample: Record<string, any>;
+  /** A trigger block id. Without it, the first block. */
+  block?: string;
+  /** 8 to 128 printable characters. A repeat with the same key returns the same run. */
+  idempotencyKey?: string;
+  ownerOrg?: string;
+}
+
+export interface WorkflowTriggerPreviewOptions {
+  definition?: WorkflowDefinition;
+  /** A saved definition. */
+  name?: string;
+  version?: number;
 }
